@@ -3,6 +3,7 @@
     ".": {
       "release-type": "simple",
       "package-name": "sensor-avanza-stock",
+      "include-component-in-tag": false,
       "extra-files": [
         "custom_components/avanza_stock/manifest.json"
       ]
