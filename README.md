@@ -47,9 +47,10 @@ ends up at `/config/custom_components/avanza_stock/sensor.py`.
 ## Configuration
 
 Add the integration from **Settings > Devices & services > Add integration >
-Avanza Stock**, then fill in:
+Avanza Stock**, choose **Search for an instrument**, search by name or ticker,
+select the result, then fill in:
 
-- **Avanza id** (required): the instrument to track, see below.
+- **Avanza id** (required): prefilled from the search result, see below.
 - **Name** (optional): the device name. Defaults to the name from Avanza.
 - **Shares** (optional): enables the total value and total change sensors.
 - **Purchase price** (optional): enables the profit/loss sensors.
@@ -77,11 +78,14 @@ Existing YAML configurations are imported into config entries on startup.
 now an entity. After the import you can remove the YAML and manage the
 instrument from the UI.
 
-### Finding the id
+### Searching and finding the id
 
-Search for the instrument on [Avanza](https://www.avanza.se) and copy the number
-from its URL. That number is the `id`, and the same id works for stocks, ETFs,
-funds, and indices.
+Search by name or ticker when adding the integration. If you already know the
+id, choose **Enter the id manually** instead. A search result that is not in the
+list can also be entered manually from the result step.
+
+The id is the number in the instrument's Avanza URL. The same id works for
+stocks, ETFs, funds, and indices.
 
 For currency conversion, search for the currency pair (for example `USD/SEK`)
 and use its id as the conversion currency. If only the reverse pair exists,

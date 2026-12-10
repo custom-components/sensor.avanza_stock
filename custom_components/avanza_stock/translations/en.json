@@ -2,8 +2,29 @@
   "config": {
     "step": {
       "user": {
-        "title": "Avanza Stock",
-        "description": "Add an instrument from Avanza. Only the Avanza id is required.",
+        "title": "Add Avanza instrument",
+        "menu_options": {
+          "search": "Search for an instrument",
+          "manual": "Enter the id manually"
+        }
+      },
+      "search": {
+        "title": "Search Avanza",
+        "description": "Search for an instrument by name or ticker.",
+        "data": {
+          "query": "Search"
+        }
+      },
+      "select": {
+        "title": "Select instrument",
+        "description": "Choose the instrument to add, or enter the Avanza id manually.",
+        "data": {
+          "hit": "Instrument"
+        }
+      },
+      "details": {
+        "title": "Instrument details",
+        "description": "Only the Avanza id is required. Add holding details to enable the total value and profit/loss sensors.",
         "data": {
           "id": "Avanza id",
           "name": "Name",
@@ -18,6 +39,7 @@
     },
     "error": {
       "cannot_connect": "Could not fetch the instrument from Avanza.",
+      "no_results": "No supported instruments matched the search.",
       "purchase_price_required": "A purchase price is required for a manual holding.",
       "currency_required": "A currency is required for a manual holding."
     },

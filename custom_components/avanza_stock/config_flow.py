@@ -24,6 +24,18 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+CONF_QUERY = "query"
+CONF_HIT = "hit"
+MANUAL_ID = "__manual__"
+SEARCH_LIMIT = 20
+
+SEARCH_TYPES = {
+    "STOCK": "Stock",
+    "EXCHANGE_TRADED_FUND": "ETF",
+    "FUND": "Fund",
+    "INDEX": "Index",
+}
+
 
 def _optional_float(value: Any) -> float | None:
     """Return a float, or None for an empty value."""
@@ -44,8 +56,8 @@ def _optional_string(value: Any) -> str | None:
     return value or None
 
 
-def _schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
-    """Return the config schema."""
+def _details_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
+    """Return the instrument details schema."""
     defaults = defaults or {}
     return vol.Schema(
         {
@@ -85,13 +97,101 @@ def _unique_id(data: dict[str, Any]) -> str:
     return f"{data[CONF_ID]}_{conversion}_{invert}_{currency}"
 
 
+def _hit_label(orderbook_id: int, hit: dict[str, Any]) -> str:
+    """Return a readable label for a search hit."""
+    type_label = SEARCH_TYPES.get(hit.get("type"), hit.get("type") or "Instrument")
+    parts = [
+        hit.get("title") or f"Id {orderbook_id}",
+        type_label,
+        hit.get("marketPlaceName"),
+        str(orderbook_id),
+    ]
+    return " · ".join(str(part) for part in parts if part)
+
+
 class AvanzaStockConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle the Avanza Stock config flow."""
 
     VERSION = 1
 
+    async def _async_search(self, query: str) -> dict[int, dict[str, Any]] | None:
+        """Search Avanza for instruments."""
+        session = async_get_clientsession(self.hass)
+        try:
+            result = await pyavanza.search_async(session, query, SEARCH_LIMIT)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Could not search Avanza for %s", query)
+            return None
+
+        hits: dict[int, dict[str, Any]] = {}
+        for hit in result.get("hits", []):
+            if hit.get("type") not in SEARCH_TYPES:
+                continue
+            try:
+                orderbook_id = int(hit["orderBookId"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            hits[orderbook_id] = hit
+        return hits
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None):
-        """Add an instrument."""
+        """Choose between searching and entering an id."""
+        return self.async_show_menu(step_id="user", menu_options=["search", "manual"])
+
+    async def async_step_search(self, user_input: dict[str, Any] | None = None):
+        """Search for an instrument."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            query = user_input[CONF_QUERY].strip()
+            hits = await self._async_search(query) if query else {}
+            if hits is None:
+                errors["base"] = "cannot_connect"
+            elif not hits:
+                errors["base"] = "no_results"
+            else:
+                self._hits = hits
+                return await self.async_step_select()
+
+        return self.async_show_form(
+            step_id="search",
+            data_schema=vol.Schema({vol.Required(CONF_QUERY): cv.string}),
+            errors=errors,
+        )
+
+    async def async_step_manual(self, user_input: dict[str, Any] | None = None):
+        """Enter an Avanza id manually."""
+        self._selected = None
+        return await self.async_step_details()
+
+    async def async_step_select(self, user_input: dict[str, Any] | None = None):
+        """Select one of the search results."""
+        hits: dict[int, dict[str, Any]] = getattr(self, "_hits", {})
+        if not hits:
+            return await self.async_step_user()
+
+        if user_input is not None:
+            selected = user_input[CONF_HIT]
+            if selected == MANUAL_ID:
+                return await self.async_step_manual()
+            self._selected = hits.get(int(selected))
+            return await self.async_step_details()
+
+        options = {
+            str(orderbook_id): _hit_label(orderbook_id, hit)
+            for orderbook_id, hit in hits.items()
+        }
+        options[MANUAL_ID] = "Enter the id manually"
+
+        return self.async_show_form(
+            step_id="select",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_HIT, default=next(iter(options))): vol.In(options)}
+            ),
+        )
+
+    async def async_step_details(self, user_input: dict[str, Any] | None = None):
+        """Configure the selected instrument."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
@@ -133,13 +233,21 @@ class AvanzaStockConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     },
                 )
 
+        defaults = dict(user_input or {})
+        selected = getattr(self, "_selected", None)
+        if not defaults and selected:
+            defaults = {
+                CONF_ID: int(selected["orderBookId"]),
+                CONF_NAME: selected.get("title"),
+            }
+
         return self.async_show_form(
-            step_id="user", data_schema=_schema(), errors=errors
+            step_id="details", data_schema=_details_schema(defaults), errors=errors
         )
 
     async def async_step_import(self, import_config: dict[str, Any]):
         """Import an existing YAML configuration."""
-        result = await self.async_step_user(import_config)
+        result = await self.async_step_details(import_config)
         if result.get("type") == "form":
             return self.async_abort(reason="cannot_connect")
         return result
@@ -162,4 +270,6 @@ class AvanzaStockOptionsFlow(config_entries.OptionsFlow):
             return self.async_create_entry(title="", data=user_input)
 
         defaults = {**self.config_entry.data, **self.config_entry.options}
-        return self.async_show_form(step_id="init", data_schema=_schema(defaults))
+        return self.async_show_form(
+            step_id="init", data_schema=_details_schema(defaults)
+        )
