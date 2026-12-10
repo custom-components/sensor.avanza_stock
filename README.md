@@ -103,30 +103,6 @@ For currency conversion, search for the currency pair (for example `USD/SEK`)
 and use its id as `conversion_currency`. If only the reverse pair exists, set
 `invert_conversion_currency: true`.
 
-## Usage
-
-**Automation to send summary at 18:00 using telegram:**
-
-```yaml
-# Telegram Stock Summary
-- alias: 'Telegram Stock Summary'
-  initial_state: true
-
-  trigger:
-    - platform: time
-      at: '18:00:00'
-
-  action:
-    - service: notify.telegram
-      data:
-        message: '
-<b>Stock Summary </b>
-<code>
-{{ states.sensor.avanza_stock_5361.attributes.name }} : {{ states.sensor.avanza_stock_5361.attributes.changePercent }}
-</code>
-'
-```
-
 [commits-shield]: https://img.shields.io/github/commit-activity/y/custom-components/sensor.avanza_stock.svg?style=for-the-badge
 [commits]: https://github.com/custom-components/sensor.avanza_stock/commits/master
 [marketplace]: https://www.home-assistant.io/integrations/marketplace/
