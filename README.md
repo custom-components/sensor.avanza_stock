@@ -14,13 +14,14 @@ _Custom integration to get stock data from [Avanza](https://www.avanza.se) for
 
 Avanza changed its API. This integration uses the new split endpoints through
 `pyavanza` 0.9.0 and exposes the API payload as-is. Version 2.0.0 removed the
-old attribute aliases; see the [release notes][releases]. Prices are delayed by
-about 15 minutes.
+old attribute aliases and replaced the single attribute-heavy sensor with one
+entity per value; see the [release notes][releases]. Prices are delayed by about
+15 minutes.
 
-The integration is in the Home Assistant Marketplace catalog. On Home Assistant
-2026.11 and newer, HACS is built in as the Marketplace; on older versions the
-same repository still installs through HACS. Both use the same catalog and the
-same `hacs.json`.
+The integration requires Home Assistant 2024.11 or newer. It is in the Home
+Assistant Marketplace catalog. On Home Assistant 2026.11 and newer, HACS is
+built in as the Marketplace; on older versions the same repository still
+installs through HACS. Both use the same catalog and the same `hacs.json`.
 
 <!-- ha-marketplace:exclude-start -->
 ## Installation
@@ -28,9 +29,8 @@ same `hacs.json`.
 **Home Assistant 2026.11 or newer (Marketplace)**
 
 HACS is now the built-in **Marketplace**. Open **Settings > Marketplace**,
-search for **Avanza Stock**, and install it. This integration is configured in
-YAML, so restart Home Assistant after installing, add the configuration below,
-and restart again.
+search for **Avanza Stock**, and install it. Restart Home Assistant if asked,
+then add the integration from **Settings > Devices & services**.
 
 **Home Assistant 2026.10 or older (HACS)**
 
@@ -46,62 +46,50 @@ ends up at `/config/custom_components/avanza_stock/sensor.py`.
 
 ## Configuration
 
-This integration is configured in YAML. There is no UI setup flow yet.
+Add the integration from **Settings > Devices & services > Add integration >
+Avanza Stock**, choose **Search for an instrument**, search by name or ticker,
+select the result, then fill in:
 
-The simplest setup is a single stock id:
+- **Avanza id** (required): prefilled from the search result, see below.
+- **Name** (optional): the device name. Defaults to the name from Avanza.
+- **Shares** (optional): enables the total value and total change sensors.
+- **Purchase price** (optional): enables the profit/loss sensors.
+- **Purchase date** (optional): adds a diagnostic sensor.
+- **Conversion currency id** and **Invert conversion currency** (optional):
+  convert the price to another currency.
+- **Currency override** (optional): override the currency from the API.
 
-```yaml
-sensor:
-  - platform: avanza_stock
-    stock: 5361
-```
+Each configured instrument becomes its own device with separate sensor
+entities. Price, change, change percent, and the total value/profit/loss sensors
+enabled by your holding details are enabled by default. Historical prices, key
+ratios, volume, dividends, fund/ETF details, and metadata are disabled by
+default; enable them from the entity settings if you want them.
 
-To configure several stocks, use the list form. It also shows every optional
-setting; only `id` is required:
+The sensors have no extra state attributes. Every value is its own entity, so
+Home Assistant can track and record each value separately.
 
-```yaml
-sensor:
-  - platform: avanza_stock
-    # Optional, applies to every stock in the list.
-    # Default: change, changePercent, name.
-    monitored_conditions:
-      - change
-      - changePercent
-      - name
-    show_trending_icon: true
+Set the id to `0` for a holding Avanza does not track. A purchase price and
+currency are then required; the purchase price becomes the price state.
 
-    stock:
-      - id: 5361
-        # Default: avanza_stock_<id>.
-        name: Avanza Bank Holding
-        # Optional holding details. Shares may be fractional.
-        shares: 10.5
-        purchase_date: "2024-01-01"
-        purchase_price: 250
-        # Optional currency conversion, see below.
-        conversion_currency: 19000
-        invert_conversion_currency: false
-        # Optional, overrides the currency from the API.
-        currency: SEK
-```
+### Existing YAML configuration
 
-With a single stock id, the optional settings can be set at the top level
-instead of under `stock`. A top-level `name`, `shares`, `purchase_price`,
-`purchase_date`, `conversion_currency`, `invert_conversion_currency`, and
-`currency` are only used when `stock` is a single id.
+Existing YAML configurations are imported into config entries on startup.
+`monitored_conditions` and `show_trending_icon` are ignored because each value is
+now an entity. After the import you can remove the YAML and manage the
+instrument from the UI.
 
-Set `id: 0` for a holding Avanza does not track; `purchase_price` then becomes
-the state.
+### Searching and finding the id
 
-### Finding the id
+Search by name or ticker when adding the integration. If you already know the
+id, choose **Enter the id manually** instead. A search result that is not in the
+list can also be entered manually from the result step.
 
-Search for the instrument on [Avanza](https://www.avanza.se) and copy the number
-from its URL. That number is the `id`, and the same id works for stocks, ETFs,
-funds, and indices.
+The id is the number in the instrument's Avanza URL. The same id works for
+stocks, ETFs, funds, and indices.
 
 For currency conversion, search for the currency pair (for example `USD/SEK`)
-and use its id as `conversion_currency`. If only the reverse pair exists, set
-`invert_conversion_currency: true`.
+and use its id as the conversion currency. If only the reverse pair exists,
+enable `invert_conversion_currency`.
 
 [commits-shield]: https://img.shields.io/github/commit-activity/y/custom-components/sensor.avanza_stock.svg?style=for-the-badge
 [commits]: https://github.com/custom-components/sensor.avanza_stock/commits/master
