@@ -6,7 +6,6 @@
 
 [![Marketplace][marketplacebadge]][marketplace]
 ![Project Maintenance][maintenance-shield]
-[![BuyMeCoffee][buymecoffeebadge]][buymecoffee]
 
 _Custom integration to get stock data from [Avanza](https://www.avanza.se) for
 [Home Assistant](https://www.home-assistant.io/)._
@@ -128,8 +127,6 @@ and use its id as `conversion_currency`. If only the reverse pair exists, set
 '
 ```
 
-[buymecoffee]: https://www.buymeacoffee.com/claha
-[buymecoffeebadge]: https://img.shields.io/badge/buy%20me%20a%20coffee-donate-yellow.svg?style=for-the-badge
 [commits-shield]: https://img.shields.io/github/commit-activity/y/custom-components/sensor.avanza_stock.svg?style=for-the-badge
 [commits]: https://github.com/custom-components/sensor.avanza_stock/commits/master
 [marketplace]: https://www.home-assistant.io/integrations/marketplace/
