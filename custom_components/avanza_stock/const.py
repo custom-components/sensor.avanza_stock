@@ -1,6 +1,8 @@
-"""Constants for avanza_stock."""
+"""Constants for the Avanza Stock integration."""
 
-DEFAULT_NAME = "Avanza Stock"
+from datetime import timedelta
+
+DOMAIN = "avanza_stock"
 
 CONF_STOCK = "stock"
 CONF_SHARES = "shares"
@@ -8,192 +10,23 @@ CONF_PURCHASE_DATE = "purchase_date"
 CONF_PURCHASE_PRICE = "purchase_price"
 CONF_CONVERSION_CURRENCY = "conversion_currency"
 CONF_INVERT_CONVERSION_CURRENCY = "invert_conversion_currency"
+
+# Deprecated YAML keys. They are accepted during import so existing YAML
+# configurations keep loading, but they no longer control anything.
 CONF_SHOW_TRENDING_ICON = "show_trending_icon"
 
-# Attribute keys for extra state attributes
-ATTR_TRENDING = "trending"
+DEFAULT_UPDATE_INTERVAL = timedelta(minutes=15)
 
-# Default configuration values
-DEFAULT_SHOW_TRENDING_ICON = False
-
-MONITORED_CONDITIONS = [
-    "country",
-    "currency",
-    "dividends",
-    "hasInvestmentFees",
-    "highestPrice",
-    "id",
-    "isin",
-    "lastPrice",
-    "lastPriceUpdated",
-    "loanFactor",
-    "lowestPrice",
-    "marketList",
-    "marketMakerExpected",
-    "marketTrades",
-    "morningStarFactSheetUrl",
-    "name",
-    "numberOfOwners",
-    "orderDepthReceivedTime",
-    "pushPermitted",
-    "quoteUpdated",
-    "shortSellable",
-    "superLoan",
-    "tradable",
-]
-
-MONITORED_CONDITIONS_KEYRATIOS = [
-    "directYield",
-    "priceEarningsRatio",
-    "volatility",
-]
-MONITORED_CONDITIONS += MONITORED_CONDITIONS_KEYRATIOS
-
-MONITORED_CONDITIONS_LISTING = [
-    "tickerSymbol",
-    "marketPlace",
-    "flagCode",
-]
-MONITORED_CONDITIONS += MONITORED_CONDITIONS_LISTING
-
-MONITORED_CONDITIONS_COMPANY = [
-    "description",
-    "marketCapital",
-    "sector",
-    "totalNumberOfShares",
-]
-MONITORED_CONDITIONS += MONITORED_CONDITIONS_COMPANY
-
-MONITORED_CONDITIONS_DIVIDENDS = [
-    "amount",
-    "exDate",
-    "exDateStatus",
-    "paymentDate",
-]
-
-MONITORED_CONDITIONS_DEFAULT = [
-    "change",
-    "changePercent",
-    "name",
-]
-
-MONITORED_CONDITIONS_QUOTE = [
-    "change",
-    "changePercent",
-    "totalValueTraded",
-    "totalVolumeTraded",
-]
-MONITORED_CONDITIONS += MONITORED_CONDITIONS_QUOTE
-
-MONITORED_CONDITIONS_PRICE = [
-    "priceAtStartOfYear",
-    "priceFiveYearsAgo",
-    "priceOneMonthAgo",
-    "priceOneWeekAgo",
-    "priceOneYearAgo",
-    "priceThreeMonthsAgo",
-    "priceThreeYearsAgo",
-]
-MONITORED_CONDITIONS += MONITORED_CONDITIONS_PRICE
-
-PRICE_MAPPING = {
-    "priceAtStartOfYear": "startOfYear",
-    "priceFiveYearsAgo": "fiveYears",
-    "priceOneMonthAgo": "oneMonth",
-    "priceOneWeekAgo": "oneWeek",
-    "priceOneYearAgo": "oneYear",
-    "priceThreeMonthsAgo": "rhreeMonths",
-    "priceThreeYearsAgo": "rhreeYears",
+# Integration attribute names mapped to the Avanza historical closing prices.
+HISTORICAL_PERIODS = {
+    "one_day": "oneDay",
+    "one_week": "oneWeek",
+    "one_month": "oneMonth",
+    "three_months": "threeMonths",
+    "six_months": "sixMonths",
+    "start_of_year": "startOfYear",
+    "one_year": "oneYear",
+    "three_years": "threeYears",
+    "five_years": "fiveYears",
+    "ten_years": "tenYears",
 }
-
-CHANGE_PRICE_MAPPING = [
-    ("changeOneWeek", "oneWeek"),
-    ("changeOneMonth", "oneMonth"),
-    ("changeThreeMonths", "threeMonths"),
-    ("changeOneYear", "oneYear"),
-    ("changeThreeYears", "threeYears"),
-    ("changeFiveYears", "fiveYears"),
-    ("changeTenYears", "tenYears"),
-    ("changeCurrentYear", "startOfYear"),
-]
-
-TOTAL_CHANGE_PRICE_MAPPING = [
-    ("totalChangeOneWeek", "oneWeek"),
-    ("totalChangeOneMonth", "oneMonth"),
-    (
-        "totalChangeThreeMonths",
-        "threeMonths",
-    ),
-    ("totalChangeOneYear", "oneYear"),
-    (
-        "totalChangeThreeYears",
-        "threeYears",
-    ),
-    ("totalChangeFiveYears", "fiveYears"),
-    ("totalChangeTenYears", "tenYears"),
-    (
-        "totalChangeCurrentYear",
-        "startOfYear",
-    ),
-]
-
-CHANGE_PERCENT_PRICE_MAPPING = [
-    ("changePercentOneWeek", "oneWeek"),
-    ("changePercentOneMonth", "oneMonth"),
-    (
-        "changePercentThreeMonths",
-        "threeMonths",
-    ),
-    ("changePercentOneYear", "oneYear"),
-    ("changePercentThreeYears", "threeYears"),
-    ("changePercentFiveYears", "fiveYears"),
-    ("changePercentTenYears", "tenYears"),
-    ("changePercentCurrentYear", "startOfYear"),
-]
-
-CURRENCY_ATTRIBUTE = [
-    "change",
-    "highestPrice",
-    "lastPrice",
-    "lowestPrice",
-    "priceAtStartOfYear",
-    "priceFiveYearsAgo",
-    "priceOneMonthAgo",
-    "priceOneWeekAgo",
-    "priceOneYearAgo",
-    "priceSixMonthsAgo",
-    "priceThreeMonthsAgo",
-    "priceThreeYearsAgo",
-    "totalValueTraded",
-    "marketCapital",
-    "dividend0_amountPerShare",
-    "dividend1_amountPerShare",
-    "dividend2_amountPerShare",
-    "dividend3_amountPerShare",
-    "dividend4_amountPerShare",
-    "dividend5_amountPerShare",
-    "dividend6_amountPerShare",
-    "dividend7_amountPerShare",
-    "dividend8_amountPerShare",
-    "dividend9_amountPerShare",
-    "changeOneWeek",
-    "changeOneMonth",
-    "changeThreeMonths",
-    "changeSixMonths",
-    "changeOneYear",
-    "changeThreeYears",
-    "changeFiveYears",
-    "changeCurrentYear",
-    "totalChangeOneWeek",
-    "totalChangeOneMonth",
-    "totalChangeThreeMonths",
-    "totalChangeSixMonths",
-    "totalChangeOneYear",
-    "totalChangeThreeYears",
-    "totalChangeFiveYears",
-    "totalChangeCurrentYear",
-    "totalValue",
-    "totalChange",
-    "profitLoss",
-    "totalProfitLoss",
-]

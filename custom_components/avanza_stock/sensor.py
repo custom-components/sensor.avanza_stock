@@ -1,35 +1,36 @@
-"""
-Support for getting stock data from avanza.se.
+"""Sensor platform for the Avanza Stock integration."""
 
-For more details about this platform, please refer to the documentation at
-https://github.com/custom-components/sensor.avanza_stock/blob/master/README.md
-"""
+from __future__ import annotations
 
-import asyncio
 import logging
-from datetime import timedelta
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
-import homeassistant.helpers.config_validation as cv
-import pyavanza
 import voluptuous as vol
+from homeassistant import config_entries
 from homeassistant.components.sensor import (
     PLATFORM_SCHEMA,
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_CURRENCY,
     CONF_ID,
     CONF_MONITORED_CONDITIONS,
     CONF_NAME,
+    EntityCategory,
 )
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from custom_components.avanza_stock.const import (
-    ATTR_TRENDING,
-    CHANGE_PERCENT_PRICE_MAPPING,
-    CHANGE_PRICE_MAPPING,
+from .const import (
     CONF_CONVERSION_CURRENCY,
     CONF_INVERT_CONVERSION_CURRENCY,
     CONF_PURCHASE_DATE,
@@ -37,24 +38,11 @@ from custom_components.avanza_stock.const import (
     CONF_SHARES,
     CONF_SHOW_TRENDING_ICON,
     CONF_STOCK,
-    CURRENCY_ATTRIBUTE,
-    DEFAULT_NAME,
-    DEFAULT_SHOW_TRENDING_ICON,
-    MONITORED_CONDITIONS,
-    MONITORED_CONDITIONS_COMPANY,
-    MONITORED_CONDITIONS_DEFAULT,
-    MONITORED_CONDITIONS_DIVIDENDS,
-    MONITORED_CONDITIONS_KEYRATIOS,
-    MONITORED_CONDITIONS_LISTING,
-    MONITORED_CONDITIONS_PRICE,
-    MONITORED_CONDITIONS_QUOTE,
-    PRICE_MAPPING,
-    TOTAL_CHANGE_PRICE_MAPPING,
+    DOMAIN,
 )
+from .coordinator import AvanzaDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
-
-SCAN_INTERVAL = timedelta(minutes=60)
 
 STOCK_SCHEMA = vol.Schema(
     {
@@ -81,430 +69,542 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
         vol.Optional(CONF_CONVERSION_CURRENCY): cv.positive_int,
         vol.Optional(CONF_INVERT_CONVERSION_CURRENCY, default=False): cv.boolean,
         vol.Optional(CONF_CURRENCY): cv.string,
-        vol.Optional(
-            CONF_SHOW_TRENDING_ICON, default=DEFAULT_SHOW_TRENDING_ICON
-        ): cv.boolean,
-        vol.Optional(
-            CONF_MONITORED_CONDITIONS, default=MONITORED_CONDITIONS_DEFAULT
-        ): vol.All(cv.ensure_list, [vol.In(MONITORED_CONDITIONS)]),
+        # Deprecated keys, accepted so existing YAML keeps loading.
+        vol.Optional(CONF_MONITORED_CONDITIONS): object,
+        vol.Optional(CONF_SHOW_TRENDING_ICON): cv.boolean,
     }
 )
 
 
-async def _get_details(session, stock, instrument_type):
-    """Fetch details from the endpoint for the instrument type."""
-    if instrument_type == pyavanza.InstrumentType.ExchangeTradedFund:
-        return await pyavanza.get_etf_details_async(session, stock)
-    if instrument_type == pyavanza.InstrumentType.Fund:
-        return await pyavanza.get_fund_orderbook_async(session, stock)
-    return await pyavanza.get_stock_details_async(session, stock)
+@dataclass(frozen=True, kw_only=True)
+class AvanzaStockSensorEntityDescription(SensorEntityDescription):
+    """Description of an Avanza Stock sensor."""
+
+    value_fn: Callable[[dict[str, Any]], Any]
+    requires_shares: bool = False
+    requires_purchase_price: bool = False
 
 
-async def _get_stock_data(session, stock):
-    """Fetch and combine data from the split Avanza endpoints."""
-    data = await pyavanza.get_stock_async(session, stock)
-    if not data:
-        return {}
-
-    instrument_type = data.get("instrumentType")
-    details, quote, historical = await asyncio.gather(
-        _get_details(session, stock, instrument_type),
-        pyavanza.get_stock_quote_async(session, stock),
-        pyavanza.get_stock_historical_closing_prices_async(session, stock),
+def _sensor(
+    key: str,
+    name: str,
+    *,
+    device_class: SensorDeviceClass | None = None,
+    state_class: SensorStateClass | None = None,
+    unit: str | None = None,
+    icon: str | None = None,
+    enabled_default: bool = True,
+    diagnostic: bool = False,
+    requires_shares: bool = False,
+    requires_purchase_price: bool = False,
+) -> AvanzaStockSensorEntityDescription:
+    """Create a sensor description."""
+    return AvanzaStockSensorEntityDescription(
+        key=key,
+        translation_key=key,
+        name=name,
+        device_class=device_class,
+        state_class=state_class,
+        native_unit_of_measurement=unit,
+        icon=icon,
+        entity_registry_enabled_default=enabled_default,
+        entity_category=EntityCategory.DIAGNOSTIC if diagnostic else None,
+        value_fn=lambda values: values.get(key),
+        requires_shares=requires_shares,
+        requires_purchase_price=requires_purchase_price,
     )
 
-    data.update(details)
-    data["quote"] = quote
-    data["historicalClosingPrices"] = historical
-    return data
+
+_PERIOD_NAMES = {
+    "one_day": "one day",
+    "one_week": "one week",
+    "one_month": "one month",
+    "three_months": "three months",
+    "six_months": "six months",
+    "start_of_year": "this year",
+    "one_year": "one year",
+    "three_years": "three years",
+    "five_years": "five years",
+    "ten_years": "ten years",
+}
+
+SENSOR_TYPES: tuple[AvanzaStockSensorEntityDescription, ...] = (
+    _sensor(
+        "price",
+        "Price",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:cash",
+    ),
+    _sensor(
+        "change",
+        "Change",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:trending-up",
+    ),
+    _sensor(
+        "change_percent",
+        "Change percent",
+        state_class=SensorStateClass.MEASUREMENT,
+        unit="%",
+        icon="mdi:percent",
+    ),
+    _sensor(
+        "total_value",
+        "Total value",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:cash-multiple",
+        requires_shares=True,
+    ),
+    _sensor(
+        "total_change",
+        "Total change",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:trending-up",
+        requires_shares=True,
+    ),
+    _sensor(
+        "profit_loss",
+        "Profit/loss",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:cash-check",
+        requires_purchase_price=True,
+    ),
+    _sensor(
+        "profit_loss_percent",
+        "Profit/loss percent",
+        state_class=SensorStateClass.MEASUREMENT,
+        unit="%",
+        icon="mdi:percent",
+        requires_purchase_price=True,
+    ),
+    _sensor(
+        "total_profit_loss",
+        "Total profit/loss",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:cash-check",
+        requires_shares=True,
+        requires_purchase_price=True,
+    ),
+    _sensor(
+        "purchase_price",
+        "Purchase price",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:cash",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "purchase_date",
+        "Purchase date",
+        device_class=SensorDeviceClass.DATE,
+        icon="mdi:calendar",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "high",
+        "High",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:arrow-up",
+        enabled_default=False,
+    ),
+    _sensor(
+        "low",
+        "Low",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:arrow-down",
+        enabled_default=False,
+    ),
+    _sensor(
+        "closing",
+        "Previous close",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:calendar-clock",
+        enabled_default=False,
+    ),
+    _sensor(
+        "spread",
+        "Spread",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:arrow-left-right",
+        enabled_default=False,
+    ),
+    _sensor(
+        "volume_weighted_average_price",
+        "Volume weighted average price",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:chart-bell-curve",
+        enabled_default=False,
+    ),
+    _sensor(
+        "volume",
+        "Volume",
+        icon="mdi:chart-bar",
+        enabled_default=False,
+    ),
+    _sensor(
+        "turnover",
+        "Turnover",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:cash-sync",
+        enabled_default=False,
+    ),
+    _sensor(
+        "market_cap",
+        "Market cap",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:bank",
+        enabled_default=False,
+    ),
+    _sensor(
+        "direct_yield",
+        "Direct yield",
+        state_class=SensorStateClass.MEASUREMENT,
+        unit="%",
+        icon="mdi:percent",
+        enabled_default=False,
+    ),
+    _sensor(
+        "price_earnings_ratio",
+        "P/E ratio",
+        icon="mdi:division",
+        enabled_default=False,
+    ),
+    _sensor(
+        "volatility",
+        "Volatility",
+        state_class=SensorStateClass.MEASUREMENT,
+        unit="%",
+        icon="mdi:chart-line-variant",
+        enabled_default=False,
+    ),
+    _sensor(
+        "beta",
+        "Beta",
+        icon="mdi:chart-bell-curve",
+        enabled_default=False,
+    ),
+    _sensor(
+        "number_of_owners",
+        "Owners",
+        icon="mdi:account-group",
+        enabled_default=False,
+    ),
+    _sensor(
+        "dividends_per_year",
+        "Dividends per year",
+        icon="mdi:calendar-repeat",
+        enabled_default=False,
+    ),
+    _sensor(
+        "dividend_amount",
+        "Dividend amount",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:cash-plus",
+        enabled_default=False,
+    ),
+    _sensor(
+        "total_number_of_shares",
+        "Shares outstanding",
+        icon="mdi:counter",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "category",
+        "Category",
+        icon="mdi:tag",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "sub_category",
+        "Sub category",
+        icon="mdi:tag-multiple",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "issuer",
+        "Issuer",
+        icon="mdi:domain",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "risk_score",
+        "Risk score",
+        icon="mdi:gauge",
+        enabled_default=False,
+    ),
+    _sensor(
+        "underlying",
+        "Underlying",
+        icon="mdi:layers",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "nav",
+        "NAV",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:cash",
+        enabled_default=False,
+    ),
+    _sensor(
+        "nav_date",
+        "NAV date",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:calendar-clock",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "product_fee",
+        "Product fee",
+        state_class=SensorStateClass.MEASUREMENT,
+        unit="%",
+        icon="mdi:percent",
+        enabled_default=False,
+    ),
+    _sensor(
+        "buy_commission",
+        "Buy commission",
+        state_class=SensorStateClass.MEASUREMENT,
+        unit="%",
+        icon="mdi:percent",
+        enabled_default=False,
+    ),
+    _sensor(
+        "minimum_threshold_buy",
+        "Minimum buy",
+        device_class=SensorDeviceClass.MONETARY,
+        icon="mdi:cash-lock",
+        enabled_default=False,
+    ),
+    _sensor(
+        "isin",
+        "ISIN",
+        icon="mdi:identifier",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "currency",
+        "Currency",
+        icon="mdi:currency-usd",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "ticker_symbol",
+        "Ticker",
+        icon="mdi:format-letter-case",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "marketplace",
+        "Marketplace",
+        icon="mdi:storefront",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "country",
+        "Country",
+        icon="mdi:flag",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "sector",
+        "Sector",
+        icon="mdi:briefcase",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "instrument_type",
+        "Instrument type",
+        icon="mdi:shape",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "updated",
+        "Updated",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:clock-outline",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+    _sensor(
+        "time_of_last",
+        "Last trade time",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:clock-check-outline",
+        enabled_default=False,
+        diagnostic=True,
+    ),
+)
+
+for _suffix, _label in _PERIOD_NAMES.items():
+    SENSOR_TYPES += (
+        _sensor(
+            f"price_{_suffix}",
+            f"Price {_label}",
+            device_class=SensorDeviceClass.MONETARY,
+            icon="mdi:history",
+            enabled_default=False,
+        ),
+        _sensor(
+            f"change_{_suffix}",
+            f"Change {_label}",
+            device_class=SensorDeviceClass.MONETARY,
+            icon="mdi:trending-up",
+            enabled_default=False,
+        ),
+        _sensor(
+            f"change_percent_{_suffix}",
+            f"Change percent {_label}",
+            state_class=SensorStateClass.MEASUREMENT,
+            unit="%",
+            icon="mdi:percent",
+            enabled_default=False,
+        ),
+        _sensor(
+            f"total_change_{_suffix}",
+            f"Total change {_label}",
+            device_class=SensorDeviceClass.MONETARY,
+            icon="mdi:cash",
+            enabled_default=False,
+            requires_shares=True,
+        ),
+    )
 
 
-async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
-    """Set up the Avanza Stock sensor."""
-    session = async_get_clientsession(hass)
-    monitored_conditions = config.get(CONF_MONITORED_CONDITIONS)
-    show_trending_icon = config.get(CONF_SHOW_TRENDING_ICON)
-    stock = config.get(CONF_STOCK)
-    entities = []
-    if isinstance(stock, int):
-        name = config.get(CONF_NAME)
-        shares = config.get(CONF_SHARES)
-        purchase_date = config.get(CONF_PURCHASE_DATE)
-        purchase_price = config.get(CONF_PURCHASE_PRICE)
-        conversion_currency = config.get(CONF_CONVERSION_CURRENCY)
-        invert_conversion_currency = config.get(CONF_INVERT_CONVERSION_CURRENCY)
-        currency = config.get(CONF_CURRENCY)
-        if name is None:
-            name = DEFAULT_NAME + " " + str(stock)
-        entities.append(
-            AvanzaStockSensor(
-                hass,
-                stock,
-                name,
-                shares,
-                purchase_date,
-                purchase_price,
-                conversion_currency,
-                invert_conversion_currency,
-                currency,
-                monitored_conditions,
-                session,
-                show_trending_icon,
-            )
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up the Avanza Stock sensors from a config entry."""
+    coordinator: AvanzaDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    entities = [
+        AvanzaStockSensor(coordinator, description)
+        for description in SENSOR_TYPES
+        if (not description.requires_shares or coordinator.shares is not None)
+        and (
+            not description.requires_purchase_price
+            or coordinator.purchase_price is not None
         )
-        _LOGGER.debug("Tracking %s [%d] using Avanza" % (name, stock))
+    ]
+    async_add_entities(entities)
+
+
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: dict[str, Any] | None = None,
+) -> None:
+    """Import a YAML configuration into a config entry."""
+    if CONF_MONITORED_CONDITIONS in config or CONF_SHOW_TRENDING_ICON in config:
+        _LOGGER.warning(
+            "monitored_conditions and show_trending_icon are deprecated and "
+            "ignored. Each value is now a separate sensor entity."
+        )
+
+    stock = config[CONF_STOCK]
+    if isinstance(stock, int):
+        instruments = [
+            {
+                CONF_ID: stock,
+                CONF_NAME: config.get(CONF_NAME),
+                CONF_SHARES: config.get(CONF_SHARES),
+                CONF_PURCHASE_DATE: config.get(CONF_PURCHASE_DATE),
+                CONF_PURCHASE_PRICE: config.get(CONF_PURCHASE_PRICE),
+                CONF_CONVERSION_CURRENCY: config.get(CONF_CONVERSION_CURRENCY),
+                CONF_INVERT_CONVERSION_CURRENCY: config.get(
+                    CONF_INVERT_CONVERSION_CURRENCY, False
+                ),
+                CONF_CURRENCY: config.get(CONF_CURRENCY),
+            }
+        ]
     else:
-        for s in stock:
-            id = s.get(CONF_ID)
-            name = s.get(CONF_NAME)
-            if name is None:
-                name = DEFAULT_NAME + " " + str(id)
-            shares = s.get(CONF_SHARES)
-            purchase_date = s.get(CONF_PURCHASE_DATE)
-            purchase_price = s.get(CONF_PURCHASE_PRICE)
-            conversion_currency = s.get(CONF_CONVERSION_CURRENCY)
-            invert_conversion_currency = s.get(CONF_INVERT_CONVERSION_CURRENCY)
-            currency = s.get(CONF_CURRENCY)
-            entities.append(
-                AvanzaStockSensor(
-                    hass,
-                    id,
-                    name,
-                    shares,
-                    purchase_date,
-                    purchase_price,
-                    conversion_currency,
-                    invert_conversion_currency,
-                    currency,
-                    monitored_conditions,
-                    session,
-                    show_trending_icon,
-                )
-            )
-            _LOGGER.debug("Tracking %s [%d] using Avanza" % (name, id))
-    async_add_entities(entities, True)
+        instruments = [
+            {
+                CONF_ID: item[CONF_ID],
+                CONF_NAME: item.get(CONF_NAME),
+                CONF_SHARES: item.get(CONF_SHARES),
+                CONF_PURCHASE_DATE: item.get(CONF_PURCHASE_DATE),
+                CONF_PURCHASE_PRICE: item.get(CONF_PURCHASE_PRICE),
+                CONF_CONVERSION_CURRENCY: item.get(CONF_CONVERSION_CURRENCY),
+                CONF_INVERT_CONVERSION_CURRENCY: item.get(
+                    CONF_INVERT_CONVERSION_CURRENCY, False
+                ),
+                CONF_CURRENCY: item.get(CONF_CURRENCY),
+            }
+            for item in stock
+        ]
+
+    for instrument in instruments:
+        await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_IMPORT},
+            data=instrument,
+        )
 
 
-class AvanzaStockSensor(SensorEntity):
-    """Representation of a Avanza Stock sensor."""
+class AvanzaStockSensor(CoordinatorEntity[AvanzaDataUpdateCoordinator], SensorEntity):
+    """Representation of one Avanza value."""
+
+    _attr_has_entity_name = True
+    entity_description: AvanzaStockSensorEntityDescription
 
     def __init__(
         self,
-        hass,
-        stock,
-        name,
-        shares,
-        purchase_date,
-        purchase_price,
-        conversion_currency,
-        invert_conversion_currency,
-        currency,
-        monitored_conditions,
-        session,
-        show_trending_icon,
-    ):
-        """Initialize a Avanza Stock sensor."""
-        self._hass = hass
-        self._stock = stock
-        self._name = name
-        self._shares = shares
-        self._purchase_date = purchase_date
-        self._purchase_price = purchase_price
-        self._conversion_currency = conversion_currency
-        self._invert_conversion_currency = invert_conversion_currency
-        self._currency = currency
-        self._monitored_conditions = monitored_conditions
-        self._session = session
-        self._show_trending_icon = show_trending_icon
-        self._icon = "mdi:cash"
-        self._state = 0
-        self._state_attributes = {}
-        self._unit_of_measurement = ""
-        self._previous_close = None
+        coordinator: AvanzaDataUpdateCoordinator,
+        description: AvanzaStockSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, coordinator.entry.entry_id)},
+            name=coordinator.entry.title,
+            manufacturer="Avanza",
+            model=coordinator.instrument_type,
+            entry_type=DeviceEntryType.SERVICE,
+            configuration_url="https://www.avanza.se",
+        )
 
     @property
-    def name(self):
-        """Return the name of the sensor."""
-        return self._name
-
-    @property
-    def icon(self):
-        """Icon to use in the frontend, if any."""
-        return self._icon
-
-    @property
-    def state(self):
-        """Return the state of the device."""
-        return self._state
-
-    @property
-    def extra_state_attributes(self):
-        """Return the state attributes of the sensor."""
-        return self._state_attributes
-
-    @property
-    def unit_of_measurement(self):
-        """Return the unit of measurement."""
-        return self._unit_of_measurement
-
-    @property
-    def unique_id(self):
-        """Return the unique id."""
-        return f"{self._stock}_{self._name}_stock"
-
-    @property
-    def state_class(self):
-        """Return the state class."""
-        return SensorStateClass.MEASUREMENT
-
-    @property
-    def device_class(self):
-        """Return the device class."""
-        return SensorDeviceClass.MONETARY
-
-    async def async_update(self):
-        """Update state and attributes."""
-        data_conversion_currency = None
-        if self._stock == 0:  # Non trackable, i.e. manual
-            data = {
-                "name": self._name.split(" ", 1)[1],
-                "unit_of_measurement": self._currency,
-                "quote": {
-                    "last": self._purchase_price,
-                    "change": 0,
-                    "changePercent": 0,
-                },
-                "historicalClosingPrices": {
-                    "oneWeek": self._purchase_price,
-                    "oneMonth": self._purchase_price,
-                    "threeMonths": self._purchase_price,
-                    "oneYear": self._purchase_price,
-                    "threeYears": self._purchase_price,
-                    "fiveYears": self._purchase_price,
-                    "tenYears": self._purchase_price,
-                    "startOfYear": self._purchase_price,
-                },
-                "listing": {
-                    "currency": self._currency,
-                },
-            }
-        else:
-            data = await _get_stock_data(self._session, self._stock)
-            if self._conversion_currency:
-                data_conversion_currency = await _get_stock_data(
-                    self._session, self._conversion_currency
-                )
-        if data and data.get("quote", {}).get("last") is not None:
-            # Store previous close price for trending calculation
-            if "quote" in data and "last" in data["quote"] and self._stock != 0:
-                # Try to get previous close from historical data or use the change to calculate it
-                if (
-                    "historicalClosingPrices" in data
-                    and data["historicalClosingPrices"]
-                ):
-                    # Use any available historical closing price as reference
-                    historical_prices = data["historicalClosingPrices"]
-                    for period in ["oneWeek", "oneMonth", "threeMonths", "startOfYear"]:
-                        if (
-                            period in historical_prices
-                            and historical_prices[period] is not None
-                        ):
-                            # For trending, we'll use current price vs previous close logic
-                            # Avanza API provides 'change' which is current - previous close
-                            change = data["quote"].get("change", 0)
-                            self._previous_close = data["quote"]["last"] - change
-                            break
-                elif self._previous_close is None and "change" in data["quote"]:
-                    # Calculate previous close from current price and change
-                    change = data["quote"].get("change", 0)
-                    self._previous_close = data["quote"]["last"] - change
-
-            self._update_state(data)
-            self._update_unit_of_measurement(data)
-            self._update_state_attributes(data)
-            self._update_trending_and_icon(data)
-            if (
-                data_conversion_currency
-                and data_conversion_currency.get("quote", {}).get("last") is not None
-            ):
-                self._update_conversion_rate(data_conversion_currency)
-            if self._currency:
-                self._unit_of_measurement = self._currency
-
-    def _update_state(self, data):
-        self._state = data["quote"]["last"]
-
-    def _update_unit_of_measurement(self, data):
-        self._unit_of_measurement = data["listing"]["currency"]
-
-    def _update_state_attributes(self, data):
-        for condition in self._monitored_conditions:
-            if condition in MONITORED_CONDITIONS_KEYRATIOS:
-                self._update_key_ratios(data, condition)
-            elif condition in MONITORED_CONDITIONS_COMPANY:
-                self._update_company(data, condition)
-            elif condition in MONITORED_CONDITIONS_QUOTE:
-                self._update_quote(data, condition)
-            elif condition in MONITORED_CONDITIONS_LISTING:
-                self._update_listing(data, condition)
-            elif condition in MONITORED_CONDITIONS_PRICE:
-                self._update_price(data, condition)
-            elif condition == "dividends":
-                self._update_dividends(data)
-            elif condition == "id":
-                self._state_attributes[condition] = data.get("orderbookId", None)
-            else:
-                self._state_attributes[condition] = data.get(condition, None)
-
-            if condition == "change":
-                for change, price in CHANGE_PRICE_MAPPING:
-                    if price in data["historicalClosingPrices"]:
-                        self._state_attributes[change] = round(
-                            data["quote"]["last"]
-                            - data["historicalClosingPrices"][price],
-                            5,
-                        )
-                    else:
-                        self._state_attributes[change] = "unknown"
-
-                if self._shares is not None:
-                    for change, price in TOTAL_CHANGE_PRICE_MAPPING:
-                        if price in data["historicalClosingPrices"]:
-                            self._state_attributes[change] = round(
-                                self._shares
-                                * (
-                                    data["quote"]["last"]
-                                    - data["historicalClosingPrices"][price]
-                                ),
-                                5,
-                            )
-                        else:
-                            self._state_attributes[change] = "unknown"
-
-            if condition == "changePercent":
-                for change, price in CHANGE_PERCENT_PRICE_MAPPING:
-                    if price in data["historicalClosingPrices"]:
-                        self._state_attributes[change] = round(
-                            100
-                            * (
-                                data["quote"]["last"]
-                                - data["historicalClosingPrices"][price]
-                            )
-                            / data["historicalClosingPrices"][price],
-                            3,
-                        )
-                    else:
-                        self._state_attributes[change] = "unknown"
-
-        if self._shares is not None:
-            self._state_attributes["shares"] = self._shares
-            self._state_attributes["totalValue"] = round(
-                self._shares * data["quote"]["last"], 5
-            )
-            self._state_attributes["totalChange"] = round(
-                self._shares * data["quote"]["change"], 5
-            )
-
-        self._update_profit_loss(data["quote"]["last"])
-
-    def _update_key_ratios(self, data, attr):
-        key_ratios = data.get("keyRatios", {})
-        self._state_attributes[attr] = key_ratios.get(attr, None)
-
-    def _update_company(self, data, attr):
-        company = data.get("company", {})
-        self._state_attributes[attr] = company.get(attr, None)
-
-    def _update_quote(self, data, attr):
-        quote = data.get("quote", {})
-        self._state_attributes[attr] = quote.get(attr, None)
-
-    def _update_listing(self, data, attr):
-        listing = data.get("listing", {})
-        if attr == "marketPlace":
-            self._state_attributes[attr] = listing.get("marketPlaceName", None)
-        elif attr == "flagCode":
-            self._state_attributes[attr] = listing.get("countryCode", None)
-        else:
-            self._state_attributes[attr] = listing.get(attr, None)
-
-    def _update_price(self, data, attr):
-        prices = data.get("historicalClosingPrices", {})
-        self._state_attributes[attr] = prices.get(PRICE_MAPPING[attr], None)
-
-    def _update_profit_loss(self, price):
-        if self._purchase_date is not None:
-            self._state_attributes["purchaseDate"] = self._purchase_date
-        if self._purchase_price is not None:
-            self._state_attributes["purchasePrice"] = self._purchase_price
-            self._state_attributes["profitLoss"] = round(
-                price - self._purchase_price, 5
-            )
-            self._state_attributes["profitLossPercentage"] = round(
-                100 * (price - self._purchase_price) / self._purchase_price, 3
-            )
-
-            if self._shares is not None:
-                self._state_attributes["totalProfitLoss"] = round(
-                    self._shares * (price - self._purchase_price), 5
-                )
-
-    def _update_conversion_rate(self, data):
-        rate = data["quote"]["last"]
-        if self._invert_conversion_currency:
-            rate = 1.0 / rate
-        self._state = round(self._state * rate, 5)
-        if self._invert_conversion_currency:
-            self._unit_of_measurement = data["name"].split("/")[0]
-        else:
-            self._unit_of_measurement = data["name"].split("/")[1]
-        for attribute in self._state_attributes:
-            if (
-                attribute in CURRENCY_ATTRIBUTE
-                and self._state_attributes[attribute] is not None
-                and self._state_attributes[attribute] != "unknown"
-            ):
-                self._state_attributes[attribute] = round(
-                    self._state_attributes[attribute] * rate, 5
-                )
-        self._update_profit_loss(self._state)
-
-    def _update_dividends(self, data):
-        if "keyIndicators" not in data:
-            return
-        if "dividend" not in data["keyIndicators"]:
-            return
-
-        dividend = data["keyIndicators"]["dividend"]
-        for dividend_condition in MONITORED_CONDITIONS_DIVIDENDS:
-            if dividend_condition not in dividend:
-                continue
-            attribute = "dividend_{}".format(dividend_condition)
-            self._state_attributes[attribute] = dividend[dividend_condition]
-
-    def _calc_trending_state(self) -> str | None:
-        """Return the trending state for the stock."""
-        if self._state is None or self._previous_close is None:
+    def native_value(self) -> Any:
+        """Return the sensor value."""
+        if self.coordinator.data is None:
             return None
+        return self.coordinator.data.get(self.entity_description.key)
 
-        if self._state > self._previous_close:
-            return "up"
-        if self._state < self._previous_close:
-            return "down"
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        """Return the unit of measurement."""
+        if self.entity_description.device_class == SensorDeviceClass.MONETARY:
+            return self.coordinator.currency
+        return self.entity_description.native_unit_of_measurement
 
-        return "neutral"
-
-    def _update_trending_and_icon(self, data):
-        """Update the trending state and icon based on price movement."""
-        trending_state = self._calc_trending_state()
-
-        # Set trending attribute if we have a valid state
-        if trending_state is not None:
-            self._state_attributes[ATTR_TRENDING] = trending_state
-
-        # Set icon based on configuration and trending state
-        if trending_state is not None and self._show_trending_icon:
-            self._icon = f"mdi:trending-{trending_state}"
-        else:
-            # Fall back to default cash icon
-            self._icon = "mdi:cash"
+    @property
+    def available(self) -> bool:
+        """Return if the sensor has a value."""
+        if (
+            self.entity_description.device_class == SensorDeviceClass.MONETARY
+            and self.coordinator.currency is None
+        ):
+            return False
+        return (
+            super().available
+            and self.coordinator.data is not None
+            and self.native_value is not None
+        )

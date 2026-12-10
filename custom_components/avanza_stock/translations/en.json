@@ -1,0 +1,135 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Avanza Stock",
+        "description": "Add an instrument from Avanza. Only the Avanza id is required.",
+        "data": {
+          "id": "Avanza id",
+          "name": "Name",
+          "shares": "Shares",
+          "purchase_price": "Purchase price",
+          "purchase_date": "Purchase date",
+          "conversion_currency": "Conversion currency id",
+          "invert_conversion_currency": "Invert conversion currency",
+          "currency": "Currency override"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not fetch the instrument from Avanza.",
+      "purchase_price_required": "A purchase price is required for a manual holding."
+    },
+    "abort": {
+      "already_configured": "This instrument is already configured.",
+      "cannot_connect": "Could not fetch the instrument from Avanza."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Avanza Stock options",
+        "description": "Update the holding details for this instrument.",
+        "data": {
+          "id": "Avanza id",
+          "name": "Name",
+          "shares": "Shares",
+          "purchase_price": "Purchase price",
+          "purchase_date": "Purchase date",
+          "conversion_currency": "Conversion currency id",
+          "invert_conversion_currency": "Invert conversion currency",
+          "currency": "Currency override"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "price": {"name": "Price"},
+      "change": {"name": "Change"},
+      "change_percent": {"name": "Change percent"},
+      "total_value": {"name": "Total value"},
+      "total_change": {"name": "Total change"},
+      "profit_loss": {"name": "Profit/loss"},
+      "profit_loss_percent": {"name": "Profit/loss percent"},
+      "total_profit_loss": {"name": "Total profit/loss"},
+      "purchase_price": {"name": "Purchase price"},
+      "purchase_date": {"name": "Purchase date"},
+      "high": {"name": "High"},
+      "low": {"name": "Low"},
+      "closing": {"name": "Previous close"},
+      "spread": {"name": "Spread"},
+      "volume_weighted_average_price": {"name": "Volume weighted average price"},
+      "volume": {"name": "Volume"},
+      "turnover": {"name": "Turnover"},
+      "market_cap": {"name": "Market cap"},
+      "direct_yield": {"name": "Direct yield"},
+      "price_earnings_ratio": {"name": "P/E ratio"},
+      "volatility": {"name": "Volatility"},
+      "beta": {"name": "Beta"},
+      "number_of_owners": {"name": "Owners"},
+      "dividends_per_year": {"name": "Dividends per year"},
+      "dividend_amount": {"name": "Dividend amount"},
+      "total_number_of_shares": {"name": "Shares outstanding"},
+      "category": {"name": "Category"},
+      "sub_category": {"name": "Sub category"},
+      "issuer": {"name": "Issuer"},
+      "risk_score": {"name": "Risk score"},
+      "underlying": {"name": "Underlying"},
+      "nav": {"name": "NAV"},
+      "nav_date": {"name": "NAV date"},
+      "product_fee": {"name": "Product fee"},
+      "buy_commission": {"name": "Buy commission"},
+      "minimum_threshold_buy": {"name": "Minimum buy"},
+      "isin": {"name": "ISIN"},
+      "currency": {"name": "Currency"},
+      "ticker_symbol": {"name": "Ticker"},
+      "marketplace": {"name": "Marketplace"},
+      "country": {"name": "Country"},
+      "sector": {"name": "Sector"},
+      "instrument_type": {"name": "Instrument type"},
+      "updated": {"name": "Updated"},
+      "time_of_last": {"name": "Last trade time"},
+      "price_one_day": {"name": "Price one day"},
+      "change_one_day": {"name": "Change one day"},
+      "change_percent_one_day": {"name": "Change percent one day"},
+      "total_change_one_day": {"name": "Total change one day"},
+      "price_one_week": {"name": "Price one week"},
+      "change_one_week": {"name": "Change one week"},
+      "change_percent_one_week": {"name": "Change percent one week"},
+      "total_change_one_week": {"name": "Total change one week"},
+      "price_one_month": {"name": "Price one month"},
+      "change_one_month": {"name": "Change one month"},
+      "change_percent_one_month": {"name": "Change percent one month"},
+      "total_change_one_month": {"name": "Total change one month"},
+      "price_three_months": {"name": "Price three months"},
+      "change_three_months": {"name": "Change three months"},
+      "change_percent_three_months": {"name": "Change percent three months"},
+      "total_change_three_months": {"name": "Total change three months"},
+      "price_six_months": {"name": "Price six months"},
+      "change_six_months": {"name": "Change six months"},
+      "change_percent_six_months": {"name": "Change percent six months"},
+      "total_change_six_months": {"name": "Total change six months"},
+      "price_start_of_year": {"name": "Price this year"},
+      "change_start_of_year": {"name": "Change this year"},
+      "change_percent_start_of_year": {"name": "Change percent this year"},
+      "total_change_start_of_year": {"name": "Total change this year"},
+      "price_one_year": {"name": "Price one year"},
+      "change_one_year": {"name": "Change one year"},
+      "change_percent_one_year": {"name": "Change percent one year"},
+      "total_change_one_year": {"name": "Total change one year"},
+      "price_three_years": {"name": "Price three years"},
+      "change_three_years": {"name": "Change three years"},
+      "change_percent_three_years": {"name": "Change percent three years"},
+      "total_change_three_years": {"name": "Total change three years"},
+      "price_five_years": {"name": "Price five years"},
+      "change_five_years": {"name": "Change five years"},
+      "change_percent_five_years": {"name": "Change percent five years"},
+      "total_change_five_years": {"name": "Total change five years"},
+      "price_ten_years": {"name": "Price ten years"},
+      "change_ten_years": {"name": "Change ten years"},
+      "change_percent_ten_years": {"name": "Change percent ten years"},
+      "total_change_ten_years": {"name": "Total change ten years"}
+    }
+  }
+}
