@@ -101,6 +101,8 @@ class AvanzaStockConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if user_input[CONF_ID] == 0:
                 if user_input.get(CONF_PURCHASE_PRICE) is None:
                     errors["base"] = "purchase_price_required"
+                elif not user_input.get(CONF_CURRENCY):
+                    errors["base"] = "currency_required"
                 instrument = {"name": user_input.get(CONF_NAME) or "Manual holding"}
             else:
                 session = async_get_clientsession(self.hass)

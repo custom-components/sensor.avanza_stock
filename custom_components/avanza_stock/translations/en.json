@@ -18,7 +18,8 @@
     },
     "error": {
       "cannot_connect": "Could not fetch the instrument from Avanza.",
-      "purchase_price_required": "A purchase price is required for a manual holding."
+      "purchase_price_required": "A purchase price is required for a manual holding.",
+      "currency_required": "A currency is required for a manual holding."
     },
     "abort": {
       "already_configured": "This instrument is already configured.",

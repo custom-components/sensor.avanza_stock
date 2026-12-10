@@ -67,8 +67,8 @@ default; enable them from the entity settings if you want them.
 The sensors have no extra state attributes. Every value is its own entity, so
 Home Assistant can track and record each value separately.
 
-Set the id to `0` for a holding Avanza does not track. A purchase price is then
-required and becomes the price state.
+Set the id to `0` for a holding Avanza does not track. A purchase price and
+currency are then required; the purchase price becomes the price state.
 
 ### Existing YAML configuration
 
