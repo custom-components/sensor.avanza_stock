@@ -5,6 +5,7 @@ For more details about this platform, please refer to the documentation at
 https://github.com/custom-components/sensor.avanza_stock/blob/master/README.md
 """
 
+import asyncio
 import logging
 from datetime import timedelta
 
@@ -88,6 +89,34 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
         ): vol.All(cv.ensure_list, [vol.In(MONITORED_CONDITIONS)]),
     }
 )
+
+
+async def _get_details(session, stock, instrument_type):
+    """Fetch details from the endpoint for the instrument type."""
+    if instrument_type == pyavanza.InstrumentType.ExchangeTradedFund:
+        return await pyavanza.get_etf_details_async(session, stock)
+    if instrument_type == pyavanza.InstrumentType.Fund:
+        return await pyavanza.get_fund_orderbook_async(session, stock)
+    return await pyavanza.get_stock_details_async(session, stock)
+
+
+async def _get_stock_data(session, stock):
+    """Fetch and combine data from the split Avanza endpoints."""
+    data = await pyavanza.get_stock_async(session, stock)
+    if not data:
+        return {}
+
+    instrument_type = data.get("instrumentType")
+    details, quote, historical = await asyncio.gather(
+        _get_details(session, stock, instrument_type),
+        pyavanza.get_stock_quote_async(session, stock),
+        pyavanza.get_stock_historical_closing_prices_async(session, stock),
+    )
+
+    data.update(details)
+    data["quote"] = quote
+    data["historicalClosingPrices"] = historical
+    return data
 
 
 async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
@@ -260,14 +289,12 @@ class AvanzaStockSensor(SensorEntity):
                 },
             }
         else:
-            data = await pyavanza.get_stock_async(self._session, self._stock)
-            if data["type"] == pyavanza.InstrumentType.ExchangeTradedFund:
-                data = await pyavanza.get_etf_async(self._session, self._stock)
+            data = await _get_stock_data(self._session, self._stock)
             if self._conversion_currency:
-                data_conversion_currency = await pyavanza.get_stock_async(
+                data_conversion_currency = await _get_stock_data(
                     self._session, self._conversion_currency
                 )
-        if data:
+        if data and data.get("quote", {}).get("last") is not None:
             # Store previous close price for trending calculation
             if "quote" in data and "last" in data["quote"] and self._stock != 0:
                 # Try to get previous close from historical data or use the change to calculate it
@@ -296,7 +323,10 @@ class AvanzaStockSensor(SensorEntity):
             self._update_unit_of_measurement(data)
             self._update_state_attributes(data)
             self._update_trending_and_icon(data)
-            if data_conversion_currency:
+            if (
+                data_conversion_currency
+                and data_conversion_currency.get("quote", {}).get("last") is not None
+            ):
                 self._update_conversion_rate(data_conversion_currency)
             if self._currency:
                 self._unit_of_measurement = self._currency
