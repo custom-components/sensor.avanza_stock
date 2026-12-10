@@ -4,32 +4,49 @@
 [![GitHub Activity][commits-shield]][commits]
 [![License][license-shield]](LICENSE)
 
-[![hacs][hacsbadge]][hacs]
+[![Marketplace][marketplacebadge]][marketplace]
 ![Project Maintenance][maintenance-shield]
 [![BuyMeCoffee][buymecoffeebadge]][buymecoffee]
 
-_Custom component to get stock data from [Avanza](https://www.avanza.se) for
+_Custom integration to get stock data from [Avanza](https://www.avanza.se) for
 [Home Assistant](https://www.home-assistant.io/)._
 
 ## Note
 
-The api changed recently, I'm trying to keep as much as possible working but some
-attributes may still not work. Please open an issues if you find something. The
-plan for the future is to create a new component that should be merged to
-homeassitant core.
+Avanza changed its API. This integration uses the new split endpoints through
+`pyavanza` 0.9.0 and exposes the API payload as-is. Version 2.0.0 removed the
+old attribute aliases; see the [changelog](#changelog).
 
+The integration is in the Home Assistant Marketplace catalog. On Home Assistant
+2026.11 and newer, HACS is built in as the Marketplace; on older versions the
+same repository still installs through HACS. Both use the same catalog and the
+same `hacs.json`.
+
+<!-- ha-marketplace:exclude-start -->
 ## Installation
 
-- The easiest way is to install it with [HACS](https://hacs.xyz/). First install
-[HACS](https://hacs.xyz/) if you don't have it yet. After installation you can
-find this custom component in the HACS store under integrations.
+**Home Assistant 2026.11 or newer (Marketplace)**
 
-- Alternatively, you can install it manually. Just copy paste the content of the
-`sensor.avanza_stock/custom_components` folder in your `config/custom_components`
-directory. As example, you will get the `sensor.py` file in the following path:
-`/config/custom_components/avanza_stock/sensor.py`.
+HACS is now the built-in **Marketplace**. Open **Settings > Marketplace**,
+search for **Avanza Stock**, and install it. This integration is configured in
+YAML, so restart Home Assistant after installing, add the configuration below,
+and restart again.
+
+**Home Assistant 2026.10 or older (HACS)**
+
+Install [HACS](https://hacs.xyz/) if you don't have it yet, then find this
+custom integration in the HACS store under integrations.
+
+**Manual**
+
+Copy the contents of `custom_components/avanza_stock` into your
+`config/custom_components/avanza_stock` directory. For example, `sensor.py`
+ends up at `/config/custom_components/avanza_stock/sensor.py`.
+<!-- ha-marketplace:exclude-end -->
 
 ## Configuration
+
+This integration is configured in YAML. There is no UI setup flow yet.
 
 key | type | description
 :--- | :--- | :---
@@ -60,7 +77,7 @@ key | type | description
 
 ### Monitored conditions
 
-If no `monitored_conditions` is defined, change, changePercent and name will be tracked. Full list of available attributes, see [here](custom_components/avanza_stock/const.py#L12) (With the new api change only change and changePercent is currently supported.) Note that the data from the api is not realtime but lagging behind by 15 minutes.
+If no `monitored_conditions` is defined, change, changePercent and name will be tracked. Full list of available attributes, see [here](custom_components/avanza_stock/const.py#L19). Not every condition is available for every instrument type; unavailable values are exposed as `null`. Note that the data from the api is not realtime but lagging behind by 15 minutes.
 
 ### Finding stock or conversion currency
 
@@ -175,6 +192,7 @@ sensor:
 
 ## Changelog
 
+- 2.0.0  - Use the new Avanza split endpoints; attributes now follow the API payload and old aliases were removed
 - 1.6.0  - Use get async session instead of create async session
 - 1.5.4  - Add trend icons
 - 1.5.3  - Less aggressive rounding
@@ -215,8 +233,8 @@ sensor:
 [buymecoffeebadge]: https://img.shields.io/badge/buy%20me%20a%20coffee-donate-yellow.svg?style=for-the-badge
 [commits-shield]: https://img.shields.io/github/commit-activity/y/custom-components/sensor.avanza_stock.svg?style=for-the-badge
 [commits]: https://github.com/custom-components/sensor.avanza_stock/commits/master
-[hacs]: https://github.com/hacs/integration
-[hacsbadge]: https://img.shields.io/badge/HACS-Custom-orange.svg?style=for-the-badge
+[marketplace]: https://www.home-assistant.io/integrations/marketplace/
+[marketplacebadge]: https://img.shields.io/badge/Home%20Assistant-Marketplace-blue.svg?style=for-the-badge
 [license-shield]: https://img.shields.io/github/license/custom-components/sensor.avanza_stock.svg?style=for-the-badge
 [maintenance-shield]: https://img.shields.io/badge/maintainer-Claes%20Hallström%20%40claha-blue.svg?style=for-the-badge
 [releases-shield]: https://img.shields.io/github/release/custom-components/sensor.avanza_stock.svg?style=for-the-badge
