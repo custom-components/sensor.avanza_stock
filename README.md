@@ -53,7 +53,7 @@ Avanza Stock**, then fill in:
 - **Name** (optional): the device name. Defaults to the name from Avanza.
 - **Shares** (optional): enables the total value and total change sensors.
 - **Purchase price** (optional): enables the profit/loss sensors.
-- **Purchase date** (optional): shown as a diagnostic sensor.
+- **Purchase date** (optional): adds a diagnostic sensor.
 - **Conversion currency id** and **Invert conversion currency** (optional):
   convert the price to another currency.
 - **Currency override** (optional): override the currency from the API.
