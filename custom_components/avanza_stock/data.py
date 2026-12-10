@@ -232,11 +232,16 @@ def build_values(
         ("sub_category", "subCategory"),
         ("issuer", "issuer"),
         ("risk_score", "riskScore"),
-        ("underlying", "underlying"),
     ):
         detail = instrument.get(detail_key)
         if isinstance(detail, (str, int, float)):
             values[value_key] = detail
+
+    underlying = instrument.get("underlying")
+    if isinstance(underlying, dict):
+        underlying = underlying.get("name")
+    if isinstance(underlying, str):
+        values["underlying"] = underlying
 
     nav = _money(instrument.get("nav"), rate)
     if nav is not None:
