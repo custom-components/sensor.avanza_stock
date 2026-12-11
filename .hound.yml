@@ -1,6 +1,0 @@
----
-fail_on_violations: true
-
-flake8:
-  enabled: false
-  config_file: .flake8
