@@ -1,6 +1,9 @@
 {
   "domain": "avanza_stock",
   "name": "Avanza Stock",
+  "categories": [
+    "finance"
+  ],
   "codeowners": [
     "@claha"
   ],
