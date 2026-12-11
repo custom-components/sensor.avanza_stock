@@ -37,23 +37,22 @@ SEARCH_TYPES = {
 }
 
 
-def _optional_float(value: Any) -> float | None:
-    """Return a float, or None for an empty value."""
-    if value is None or value == "":
-        return None
-    return float(value)
+def _none_if_empty(value: Any) -> Any:
+    """Return None for an empty value, otherwise the value unchanged."""
+    return None if value == "" else value
 
 
-def _optional_int(value: Any) -> int | None:
-    """Return an int, or None for an empty value."""
-    if value is None or value == "":
-        return None
-    return int(value)
+def _optional_text() -> vol.All:
+    """Return a nullable text validator that treats an empty value as missing."""
+    return vol.All(vol.Maybe(str), vol.Coerce(_none_if_empty))
 
 
-def _optional_string(value: Any) -> str | None:
-    """Return a string, or None for an empty value."""
-    return value or None
+def _optional_number(value_type: type) -> vol.All:
+    """Return a nullable number validator that treats an empty value as missing."""
+    return vol.All(
+        vol.Maybe(vol.Any(vol.Coerce(value_type), "")),
+        vol.Coerce(_none_if_empty),
+    )
 
 
 def _details_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
@@ -62,27 +61,27 @@ def _details_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
     return vol.Schema(
         {
             vol.Required(CONF_ID, default=defaults.get(CONF_ID)): cv.positive_int,
-            vol.Optional(CONF_NAME, default=defaults.get(CONF_NAME)): _optional_string,
+            vol.Optional(CONF_NAME, default=defaults.get(CONF_NAME)): _optional_text(),
             vol.Optional(
                 CONF_SHARES, default=defaults.get(CONF_SHARES)
-            ): _optional_float,
+            ): _optional_number(float),
             vol.Optional(
                 CONF_PURCHASE_PRICE, default=defaults.get(CONF_PURCHASE_PRICE)
-            ): _optional_float,
+            ): _optional_number(float),
             vol.Optional(
                 CONF_PURCHASE_DATE, default=defaults.get(CONF_PURCHASE_DATE)
-            ): _optional_string,
+            ): _optional_text(),
             vol.Optional(
                 CONF_CONVERSION_CURRENCY,
                 default=defaults.get(CONF_CONVERSION_CURRENCY),
-            ): _optional_int,
+            ): _optional_number(int),
             vol.Optional(
                 CONF_INVERT_CONVERSION_CURRENCY,
                 default=defaults.get(CONF_INVERT_CONVERSION_CURRENCY, False),
             ): cv.boolean,
             vol.Optional(
                 CONF_CURRENCY, default=defaults.get(CONF_CURRENCY)
-            ): _optional_string,
+            ): _optional_text(),
         }
     )
 
