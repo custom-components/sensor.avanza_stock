@@ -33,7 +33,9 @@
           "purchase_date": "Purchase date",
           "conversion_currency": "Conversion currency id",
           "invert_conversion_currency": "Invert conversion currency",
-          "currency": "Currency override"
+          "currency": "Currency override",
+          "show_trending_icon": "Trending icon",
+          "scan_interval": "Update interval (seconds)"
         }
       }
     },
@@ -61,7 +63,9 @@
           "purchase_date": "Purchase date",
           "conversion_currency": "Conversion currency id",
           "invert_conversion_currency": "Invert conversion currency",
-          "currency": "Currency override"
+          "currency": "Currency override",
+          "show_trending_icon": "Trending icon",
+          "scan_interval": "Update interval (seconds)"
         }
       }
     }
@@ -76,6 +80,9 @@
       },
       "change_percent": {
         "name": "Change percent"
+      },
+      "trending": {
+        "name": "Trending"
       },
       "total_value": {
         "name": "Total value"
