@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1](https://github.com/custom-components/sensor.avanza_stock/compare/v2.0.0...v2.0.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* make config flow serializable and restore lost options ([#235](https://github.com/custom-components/sensor.avanza_stock/issues/235)) ([209902d](https://github.com/custom-components/sensor.avanza_stock/commit/209902d3cf40ee5158e6ee6ef284eee1b5876036))
+
 ## [2.0.0](https://github.com/custom-components/sensor.avanza_stock/compare/v1.6.0...v2.0.0) (2026-12-11)
 
 
