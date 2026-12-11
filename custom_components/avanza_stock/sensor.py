@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import voluptuous as vol
@@ -22,6 +23,7 @@ from homeassistant.const import (
     CONF_ID,
     CONF_MONITORED_CONDITIONS,
     CONF_NAME,
+    CONF_SCAN_INTERVAL,
     EntityCategory,
 )
 from homeassistant.core import HomeAssistant
@@ -147,6 +149,12 @@ SENSOR_TYPES: tuple[AvanzaStockSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         unit="%",
         icon="mdi:percent",
+    ),
+    _sensor(
+        "trending",
+        "Trending",
+        icon="mdi:trending-neutral",
+        enabled_default=False,
     ),
     _sensor(
         "total_value",
@@ -503,6 +511,35 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
+def _scan_interval_seconds(value: Any) -> int | None:
+    """Return a scan interval from a timedelta, number, or string."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, timedelta):
+        return max(1, int(value.total_seconds()))
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _instrument_from_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Return one imported instrument from a YAML configuration."""
+    return {
+        CONF_ID: config[CONF_ID],
+        CONF_NAME: config.get(CONF_NAME),
+        CONF_SHARES: config.get(CONF_SHARES),
+        CONF_PURCHASE_DATE: config.get(CONF_PURCHASE_DATE),
+        CONF_PURCHASE_PRICE: config.get(CONF_PURCHASE_PRICE),
+        CONF_CONVERSION_CURRENCY: config.get(CONF_CONVERSION_CURRENCY),
+        CONF_INVERT_CONVERSION_CURRENCY: config.get(
+            CONF_INVERT_CONVERSION_CURRENCY, False
+        ),
+        CONF_CURRENCY: config.get(CONF_CURRENCY),
+        CONF_SHOW_TRENDING_ICON: config.get(CONF_SHOW_TRENDING_ICON, False),
+    }
+
+
 async def async_setup_platform(
     hass: HomeAssistant,
     config: dict[str, Any],
@@ -510,46 +547,26 @@ async def async_setup_platform(
     discovery_info: dict[str, Any] | None = None,
 ) -> None:
     """Import a YAML configuration into a config entry."""
-    if CONF_MONITORED_CONDITIONS in config or CONF_SHOW_TRENDING_ICON in config:
+    if CONF_MONITORED_CONDITIONS in config:
         _LOGGER.warning(
-            "monitored_conditions and show_trending_icon are deprecated and "
-            "ignored. Each value is now a separate sensor entity."
+            "monitored_conditions is deprecated and ignored. Each value is now a "
+            "separate sensor entity."
         )
 
     stock = config[CONF_STOCK]
+    show_trending_icon = config.get(CONF_SHOW_TRENDING_ICON, False)
     if isinstance(stock, int):
-        instruments = [
-            {
-                CONF_ID: stock,
-                CONF_NAME: config.get(CONF_NAME),
-                CONF_SHARES: config.get(CONF_SHARES),
-                CONF_PURCHASE_DATE: config.get(CONF_PURCHASE_DATE),
-                CONF_PURCHASE_PRICE: config.get(CONF_PURCHASE_PRICE),
-                CONF_CONVERSION_CURRENCY: config.get(CONF_CONVERSION_CURRENCY),
-                CONF_INVERT_CONVERSION_CURRENCY: config.get(
-                    CONF_INVERT_CONVERSION_CURRENCY, False
-                ),
-                CONF_CURRENCY: config.get(CONF_CURRENCY),
-            }
-        ]
+        instruments = [_instrument_from_config({**config, CONF_ID: stock})]
     else:
-        instruments = [
-            {
-                CONF_ID: item[CONF_ID],
-                CONF_NAME: item.get(CONF_NAME),
-                CONF_SHARES: item.get(CONF_SHARES),
-                CONF_PURCHASE_DATE: item.get(CONF_PURCHASE_DATE),
-                CONF_PURCHASE_PRICE: item.get(CONF_PURCHASE_PRICE),
-                CONF_CONVERSION_CURRENCY: item.get(CONF_CONVERSION_CURRENCY),
-                CONF_INVERT_CONVERSION_CURRENCY: item.get(
-                    CONF_INVERT_CONVERSION_CURRENCY, False
-                ),
-                CONF_CURRENCY: item.get(CONF_CURRENCY),
-            }
-            for item in stock
-        ]
+        # Top-level holding settings only applied to the single-id form. Keep
+        # the old list semantics and only take the platform-wide options here.
+        instruments = [_instrument_from_config(item) for item in stock]
+        for instrument in instruments:
+            instrument[CONF_SHOW_TRENDING_ICON] = show_trending_icon
 
+    scan_interval = _scan_interval_seconds(config.get(CONF_SCAN_INTERVAL))
     for instrument in instruments:
+        instrument[CONF_SCAN_INTERVAL] = scan_interval
         await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": config_entries.SOURCE_IMPORT},
@@ -580,6 +597,19 @@ class AvanzaStockSensor(CoordinatorEntity[AvanzaDataUpdateCoordinator], SensorEn
             entry_type=DeviceEntryType.SERVICE,
             configuration_url="https://www.avanza.se",
         )
+
+    @property
+    def icon(self) -> str | None:
+        """Return the icon, using the legacy trending icon when requested."""
+        if (
+            self.entity_description.key == "price"
+            and self.coordinator.show_trending_icon
+            and self.coordinator.data
+        ):
+            trending = self.coordinator.data.get("trending")
+            if trending:
+                return f"mdi:trending-{trending}"
+        return self.entity_description.icon
 
     @property
     def native_value(self) -> Any:

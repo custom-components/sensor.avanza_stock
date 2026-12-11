@@ -44,15 +44,16 @@ Done when the command prints `PASS` for every check and exits 0.
 
 - **search** — menu → search `"Avanza Bank"` → select `5361` → details with
   shares and purchase price → entry/device → live values → options-flow reload
-  → duplicate abort.
+  → scan interval update → duplicate abort.
 - **manual** — menu → manual → `id: 0` with purchase price and currency →
   price/total value → missing-price validation.
-- **yaml** — YAML import with `monitored_conditions` and
-  `show_trending_icon` → ETF `12251` entry → live values and deprecated-key
-  warning.
+- **yaml** — YAML import with `monitored_conditions`, `show_trending_icon`, and
+  `scan_interval` → ETF `12251` entry → live values and deprecated-key warning.
 
-The assertions check the entity registry against `SENSOR_TYPES`, the enabled
-default set, the absence of custom state attributes, and the expected units.
+Every form schema is serialized with `voluptuous_serialize` to catch validators
+that the frontend cannot render. The assertions also check the entity registry
+against `SENSOR_TYPES`, the enabled default set, the absence of custom state
+attributes, the expected units, and the coordinator update interval.
 
 ## 4. Update coverage when behavior changes
 

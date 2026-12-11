@@ -134,6 +134,12 @@ def build_values(
         values["price"] = _round(last * rate)
     if change is not None:
         values["change"] = _round(change * rate)
+        if change > 0:
+            values["trending"] = "up"
+        elif change < 0:
+            values["trending"] = "down"
+        else:
+            values["trending"] = "neutral"
     if quote.get("changePercent") is not None:
         values["change_percent"] = _round(_as_float(quote.get("changePercent")), 3)
 

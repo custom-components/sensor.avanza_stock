@@ -1,7 +1,5 @@
 """Constants for the Avanza Stock integration."""
 
-from datetime import timedelta
-
 DOMAIN = "avanza_stock"
 
 CONF_STOCK = "stock"
@@ -11,11 +9,11 @@ CONF_PURCHASE_PRICE = "purchase_price"
 CONF_CONVERSION_CURRENCY = "conversion_currency"
 CONF_INVERT_CONVERSION_CURRENCY = "invert_conversion_currency"
 
-# Deprecated YAML keys. They are accepted during import so existing YAML
-# configurations keep loading, but they no longer control anything.
+# Legacy YAML key, still accepted and configurable from the UI.
 CONF_SHOW_TRENDING_ICON = "show_trending_icon"
 
-DEFAULT_UPDATE_INTERVAL = timedelta(minutes=15)
+# Update interval in seconds. The YAML scan_interval option used seconds too.
+DEFAULT_SCAN_INTERVAL = 15 * 60
 
 # Integration attribute names mapped to the Avanza historical closing prices.
 HISTORICAL_PERIODS = {

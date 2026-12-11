@@ -58,6 +58,10 @@ select the result, then fill in:
 - **Conversion currency id** and **Invert conversion currency** (optional):
   convert the price to another currency.
 - **Currency override** (optional): override the currency from the API.
+- **Trending icon** (optional): use an up/down icon on the price entity instead
+  of the static cash icon.
+- **Update interval** (optional): how often to poll Avanza, in seconds. The
+  default is 900 (15 minutes).
 
 Each configured instrument becomes its own device with separate sensor
 entities. Price, change, change percent, and the total value/profit/loss sensors
@@ -74,9 +78,9 @@ currency are then required; the purchase price becomes the price state.
 ### Existing YAML configuration
 
 Existing YAML configurations are imported into config entries on startup.
-`monitored_conditions` and `show_trending_icon` are ignored because each value is
-now an entity. After the import you can remove the YAML and manage the
-instrument from the UI.
+`scan_interval` (in seconds) and `show_trending_icon` are imported as options.
+`monitored_conditions` is ignored because each value is now an entity. After the
+import you can remove the YAML and manage the instrument from the UI.
 
 ### Searching and finding the id
 

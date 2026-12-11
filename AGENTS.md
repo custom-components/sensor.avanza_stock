@@ -8,8 +8,8 @@ from Avanza's `stock-guide` endpoints through `pyavanza==0.9.0`.
 
 - `__init__.py` — config entry setup, coordinator registration, unload/reload.
 - `config_flow.py` — search/manual add flow, options flow, YAML import.
-- `coordinator.py` — one `DataUpdateCoordinator` per entry, 15-minute refresh,
-  currency conversion, manual holdings.
+- `coordinator.py` — one `DataUpdateCoordinator` per entry, configurable refresh
+  (default 15 minutes), currency conversion, manual holdings.
 - `data.py` — fetches and combines the split endpoints; `build_values()` is pure.
 - `sensor.py` — `SENSOR_TYPES`, `AvanzaStockSensor`, YAML import shim.
 - `const.py` — config keys and historical period mapping.
@@ -60,8 +60,8 @@ Assistant".
   the generic `stock-guide` endpoints for every instrument type.
 - User-facing names live in `translations/en.json`; config keys live in
   `const.py`.
-- YAML is an import path only. `monitored_conditions` and `show_trending_icon`
-  are accepted and ignored.
+- YAML is an import path only. `monitored_conditions` is accepted and ignored;
+  `scan_interval` and `show_trending_icon` are imported as options.
 - Let release-please update `manifest.json`; do not edit its version by hand.
 
 ## Release

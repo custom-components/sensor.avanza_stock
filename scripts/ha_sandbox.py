@@ -16,13 +16,17 @@ import json
 import shutil
 import sys
 import tempfile
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import aiohttp
+import voluptuous_serialize
 from homeassistant import loader
 from homeassistant.config_entries import ConfigEntries
+from homeassistant.const import CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
@@ -104,30 +108,43 @@ class Sandbox:
         if self.hass is not None:
             await self.hass.async_stop()
 
+    def assert_serializable(self, flow: dict[str, Any]) -> None:
+        """Assert a form schema can be serialized for the frontend."""
+        if (data_schema := flow.get("data_schema")) is not None:
+            voluptuous_serialize.convert(
+                data_schema, custom_serializer=cv.custom_serializer
+            )
+
     async def new_flow(self) -> dict[str, Any]:
         """Start a user config flow."""
         check(self.hass is not None, "sandbox not started")
-        return await self.hass.config_entries.flow.async_init(
+        flow = await self.hass.config_entries.flow.async_init(
             DOMAIN, context={"source": "user"}
         )
+        self.assert_serializable(flow)
+        return flow
 
     async def configure(
         self, flow: dict[str, Any], data: dict[str, Any]
     ) -> dict[str, Any]:
         """Configure the current config flow step."""
         check(self.hass is not None, "sandbox not started")
-        return await self.hass.config_entries.flow.async_configure(
+        flow = await self.hass.config_entries.flow.async_configure(
             flow["flow_id"], data
         )
+        self.assert_serializable(flow)
+        return flow
 
     async def configure_options(
         self, flow: dict[str, Any], data: dict[str, Any]
     ) -> dict[str, Any]:
         """Configure the current options flow step."""
         check(self.hass is not None, "sandbox not started")
-        return await self.hass.config_entries.options.async_configure(
+        flow = await self.hass.config_entries.options.async_configure(
             flow["flow_id"], data
         )
+        self.assert_serializable(flow)
+        return flow
 
     async def search_and_select(self, query: str, orderbook_id: int) -> dict[str, Any]:
         """Walk menu -> search -> select and return the details form result."""
@@ -154,6 +171,15 @@ class Sandbox:
             if entry.data.get("id") == orderbook_id:
                 return entry
         raise AssertionError(f"no config entry for instrument {orderbook_id}")
+
+    def assert_update_interval(self, entry: Any, seconds: int) -> None:
+        """Assert the coordinator uses the configured update interval."""
+        check(self.hass is not None, "sandbox not started")
+        coordinator_obj = self.hass.data[DOMAIN][entry.entry_id]
+        check(
+            coordinator_obj.update_interval == timedelta(seconds=seconds),
+            f"update interval is {coordinator_obj.update_interval}, expected {seconds}s",
+        )
 
     def registry_entries(self, entry: Any) -> list[Any]:
         """Return registry entries belonging to a config entry."""
@@ -234,6 +260,7 @@ class Sandbox:
                 "name": "Avanza Bank Holding",
                 "shares": 10,
                 "purchase_price": 250,
+                "scan_interval": 300,
             },
         )
         check(details["type"] == "create_entry", f"create failed: {details}")
@@ -241,6 +268,8 @@ class Sandbox:
         entry = self.entry(STOCK_ID)
         await self.hass.async_block_till_done()
         check(entry.state.name == "LOADED", f"entry not loaded: {entry.state}")
+        check(entry.data.get(CONF_SCAN_INTERVAL) == 300, "scan interval not stored")
+        self.assert_update_interval(entry, 300)
         self.assert_entity_shape(entry)
 
         price = self.assert_state(entry, "price")
@@ -256,6 +285,7 @@ class Sandbox:
 
         price_value = float(price.state)
         options = await self.hass.config_entries.options.async_init(entry.entry_id)
+        self.assert_serializable(options)
         options = await self.configure_options(
             options,
             {
@@ -263,10 +293,13 @@ class Sandbox:
                 "name": entry.title,
                 "shares": 20,
                 "purchase_price": 250,
+                "scan_interval": 600,
             },
         )
         check(options["type"] == "create_entry", f"options failed: {options}")
         await self.hass.async_block_till_done()
+        check(entry.options.get(CONF_SCAN_INTERVAL) == 600, "option not stored")
+        self.assert_update_interval(entry, 600)
 
         total = float(self.assert_state(entry, "total_value").state)
         check(
@@ -327,6 +360,7 @@ class Sandbox:
                 "shares": 2,
                 "monitored_conditions": ["change"],
                 "show_trending_icon": True,
+                "scan_interval": timedelta(minutes=5),
             },
             lambda entities: None,
         )
@@ -334,6 +368,9 @@ class Sandbox:
 
         entry = self.entry(ETF_ID)
         check("monitored_conditions" not in entry.data, "deprecated key was stored")
+        check(entry.data.get("show_trending_icon") is True, "trending icon lost")
+        check(entry.data.get(CONF_SCAN_INTERVAL) == 300, "YAML scan interval lost")
+        self.assert_update_interval(entry, 300)
         self.assert_entity_shape(entry)
         check(float(self.assert_state(entry, "price").state) > 0, "ETF price")
 

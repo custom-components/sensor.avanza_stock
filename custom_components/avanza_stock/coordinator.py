@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_CURRENCY, CONF_ID
+from homeassistant.const import CONF_CURRENCY, CONF_ID, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -18,7 +18,8 @@ from .const import (
     CONF_PURCHASE_DATE,
     CONF_PURCHASE_PRICE,
     CONF_SHARES,
-    DEFAULT_UPDATE_INTERVAL,
+    CONF_SHOW_TRENDING_ICON,
+    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
 from .data import async_fetch_instrument, build_values
@@ -43,14 +44,23 @@ class AvanzaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             CONF_INVERT_CONVERSION_CURRENCY, False
         )
         self.currency_override = config.get(CONF_CURRENCY)
+        self.show_trending_icon = config.get(CONF_SHOW_TRENDING_ICON, False)
         self.instrument_type: str | None = None
+
+        scan_interval = config.get(CONF_SCAN_INTERVAL)
+        if isinstance(scan_interval, timedelta):
+            scan_interval = int(scan_interval.total_seconds())
+        try:
+            scan_interval = max(1, int(scan_interval))
+        except (TypeError, ValueError):
+            scan_interval = DEFAULT_SCAN_INTERVAL
 
         super().__init__(
             hass,
             _LOGGER,
             config_entry=entry,
             name=f"{DOMAIN} {self.stock_id}",
-            update_interval=DEFAULT_UPDATE_INTERVAL,
+            update_interval=timedelta(seconds=scan_interval),
             always_update=False,
         )
 

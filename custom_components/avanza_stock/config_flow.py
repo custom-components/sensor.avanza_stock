@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from typing import Any
 
 import pyavanza
 import voluptuous as vol
 from homeassistant import config_entries
-from homeassistant.const import CONF_CURRENCY, CONF_ID, CONF_NAME
+from homeassistant.const import (
+    CONF_CURRENCY,
+    CONF_ID,
+    CONF_NAME,
+    CONF_SCAN_INTERVAL,
+)
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -19,6 +25,8 @@ from .const import (
     CONF_PURCHASE_DATE,
     CONF_PURCHASE_PRICE,
     CONF_SHARES,
+    CONF_SHOW_TRENDING_ICON,
+    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
 
@@ -37,53 +45,89 @@ SEARCH_TYPES = {
 }
 
 
-def _none_if_empty(value: Any) -> Any:
-    """Return None for an empty value, otherwise the value unchanged."""
-    return None if value == "" else value
+_OPTIONAL_TEXT_KEYS = (
+    CONF_NAME,
+    CONF_PURCHASE_DATE,
+    CONF_CURRENCY,
+)
+_OPTIONAL_FLOAT_KEYS = (
+    CONF_SHARES,
+    CONF_PURCHASE_PRICE,
+)
+_OPTIONAL_INT_KEYS = (CONF_CONVERSION_CURRENCY,)
 
 
-def _optional_text() -> vol.All:
-    """Return a nullable text validator that treats an empty value as missing."""
-    return vol.All(vol.Maybe(str), vol.Coerce(_none_if_empty))
-
-
-def _optional_number(value_type: type) -> vol.All:
-    """Return a nullable number validator that treats an empty value as missing."""
-    return vol.All(
-        vol.Maybe(vol.Any(vol.Coerce(value_type), "")),
-        vol.Coerce(_none_if_empty),
-    )
+def _normalize_optional(data: dict[str, Any]) -> dict[str, Any]:
+    """Turn empty optional strings into None so they can be cleared."""
+    normalized = dict(data)
+    for key in (
+        *_OPTIONAL_TEXT_KEYS,
+        *_OPTIONAL_FLOAT_KEYS,
+        *_OPTIONAL_INT_KEYS,
+        CONF_SCAN_INTERVAL,
+    ):
+        if normalized.get(key) == "":
+            normalized[key] = None
+    return normalized
 
 
 def _details_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
-    """Return the instrument details schema."""
+    """Return the instrument details schema.
+
+    The validators must stay serializable: Home Assistant converts this schema
+    for the frontend, and a bare function is not a supported schema type. Use
+    vol.Maybe so optional fields still accept "no value" and normalize empty
+    strings in _normalize_optional before storing the entry.
+    """
     defaults = defaults or {}
     return vol.Schema(
         {
             vol.Required(CONF_ID, default=defaults.get(CONF_ID)): cv.positive_int,
-            vol.Optional(CONF_NAME, default=defaults.get(CONF_NAME)): _optional_text(),
-            vol.Optional(
-                CONF_SHARES, default=defaults.get(CONF_SHARES)
-            ): _optional_number(float),
+            vol.Optional(CONF_NAME, default=defaults.get(CONF_NAME)): vol.Maybe(
+                cv.string
+            ),
+            vol.Optional(CONF_SHARES, default=defaults.get(CONF_SHARES)): vol.Maybe(
+                vol.Coerce(float)
+            ),
             vol.Optional(
                 CONF_PURCHASE_PRICE, default=defaults.get(CONF_PURCHASE_PRICE)
-            ): _optional_number(float),
+            ): vol.Maybe(vol.Coerce(float)),
             vol.Optional(
                 CONF_PURCHASE_DATE, default=defaults.get(CONF_PURCHASE_DATE)
-            ): _optional_text(),
+            ): vol.Maybe(cv.string),
             vol.Optional(
                 CONF_CONVERSION_CURRENCY,
                 default=defaults.get(CONF_CONVERSION_CURRENCY),
-            ): _optional_number(int),
+            ): vol.Maybe(vol.Coerce(int)),
             vol.Optional(
                 CONF_INVERT_CONVERSION_CURRENCY,
                 default=defaults.get(CONF_INVERT_CONVERSION_CURRENCY, False),
             ): cv.boolean,
+            vol.Optional(CONF_CURRENCY, default=defaults.get(CONF_CURRENCY)): vol.Maybe(
+                cv.string
+            ),
             vol.Optional(
-                CONF_CURRENCY, default=defaults.get(CONF_CURRENCY)
-            ): _optional_text(),
+                CONF_SHOW_TRENDING_ICON,
+                default=defaults.get(CONF_SHOW_TRENDING_ICON, False),
+            ): cv.boolean,
+            vol.Optional(
+                CONF_SCAN_INTERVAL,
+                default=defaults.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
+            ): vol.All(vol.Coerce(int), vol.Range(min=1)),
         }
     )
+
+
+def _scan_interval_seconds(value: Any) -> int | None:
+    """Return a scan interval from a timedelta, number, or string."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, timedelta):
+        return max(1, int(value.total_seconds()))
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        return None
 
 
 def _unique_id(data: dict[str, Any]) -> str:
@@ -194,6 +238,7 @@ class AvanzaStockConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            user_input = _normalize_optional(user_input)
             await self.async_set_unique_id(_unique_id(user_input))
             self._abort_if_unique_id_configured()
 
@@ -246,6 +291,10 @@ class AvanzaStockConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_import(self, import_config: dict[str, Any]):
         """Import an existing YAML configuration."""
+        import_config = _normalize_optional(import_config)
+        import_config[CONF_SCAN_INTERVAL] = _scan_interval_seconds(
+            import_config.get(CONF_SCAN_INTERVAL)
+        )
         result = await self.async_step_details(import_config)
         if result.get("type") == "form":
             return self.async_abort(reason="cannot_connect")
@@ -264,6 +313,7 @@ class AvanzaStockOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None):
         """Manage the options."""
         if user_input is not None:
+            user_input = _normalize_optional(user_input)
             title = user_input.get(CONF_NAME) or self.config_entry.title
             self.hass.config_entries.async_update_entry(self.config_entry, title=title)
             return self.async_create_entry(title="", data=user_input)
