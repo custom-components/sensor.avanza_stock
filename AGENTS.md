@@ -7,10 +7,13 @@ from Avanza's `stock-guide` endpoints through `pyavanza==0.9.0`.
 ## Layout
 
 - `__init__.py` — config entry setup, coordinator registration, unload/reload.
-- `config_flow.py` — search/manual add flow, options flow, YAML import.
+- `config_flow.py` — search/manual add flow, options flow (instrument settings
+  and holdings), YAML import.
 - `coordinator.py` — one `DataUpdateCoordinator` per entry, configurable refresh
-  (default 15 minutes), currency conversion, manual holdings.
+  (default 15 minutes), currency conversion, per-holding values.
 - `data.py` — fetches and combines the split endpoints; `build_values()` is pure.
+- `holdings.py` — `Holding`, storage normalization, and parsing of the extra
+  holdings of one instrument.
 - `sensor.py` — `SENSOR_TYPES`, `AvanzaStockSensor`, YAML import shim.
 - `const.py` — config keys and historical period mapping.
 - `translations/en.json` — config, options, and entity strings.
@@ -47,13 +50,23 @@ Assistant".
 
 ## Conventions
 
-- One config entry per instrument instance → one device → stable
+- One config entry per instrument → one instrument device → stable
   `unique_id = f"{entry.entry_id}_{description.key}"`.
+- Additional holdings of the same instrument live in `options["holdings"]` as
+  dicts with a stable random `key`. Each becomes its own device
+  (`identifiers={(DOMAIN, f"{entry_id}_{key}")}`, `via_device` the instrument)
+  with `unique_id = f"{entry.entry_id}_{key}_{description.key}"`. Never derive
+  the key from the label: labels are user-editable.
+- Mark descriptions that need a holding's shares or purchase price with
+  `holding_scope=True`; `sensor.async_setup_entry` then adds them per holding.
+  The entry-level shares and purchase details stay on the instrument device as
+  the default holding so existing entity ids keep working.
 - Add a value as a `SensorEntityDescription` in `sensor.py` with a
   `translation_key`; dynamic values do not go in `extra_state_attributes`.
 - Default-enable only price, change, change percent, and holding-derived values.
   Set `entity_registry_enabled_default=False` for optional sensors.
-- Fetch through the coordinator once per entry; never fetch per entity.
+- Fetch through the coordinator once per entry; never fetch per entity. Holdings
+  reuse the same payload and only recompute `build_values()`, which is pure.
 - `SensorDeviceClass.MONETARY` does not combine with
   `SensorStateClass.MEASUREMENT`.
 - `pyavanza.InstrumentType` selects the details endpoint; quote and history use
@@ -61,7 +74,12 @@ Assistant".
 - User-facing names live in `translations/en.json`; config keys live in
   `const.py`.
 - YAML is an import path only. `monitored_conditions` is accepted and ignored;
-  `scan_interval` and `show_trending_icon` are imported as options.
+  `scan_interval` and `show_trending_icon` are imported as options. Repeated
+  instruments in the YAML become holdings of the first entry, and the import
+  must stay idempotent across restarts.
+- The options flow is a menu (`init`) over `instrument`, the holding steps, and
+  `save`; changes only persist in `save`, which is also where removed holdings'
+  devices and entities are cleaned up.
 - Let release-please update `manifest.json`; do not edit its version by hand.
 
 ## Release
