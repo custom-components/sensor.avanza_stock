@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
 import pyavanza
 
 from .const import HISTORICAL_PERIODS
+
+_LOGGER = logging.getLogger(__name__)
+
+# Avanza starts timing out when many instruments are fetched at once. Each
+# instrument needs up to four requests, so cap the number of instruments in
+# flight instead of letting every config entry hit the API simultaneously.
+MAX_CONCURRENT_FETCHES = 4
+FETCH_TIMEOUT = 30
+_FETCH_SEMAPHORE = asyncio.Semaphore(MAX_CONCURRENT_FETCHES)
 
 
 async def _async_fetch_details(session, orderbook_id: int, instrument_type: str):
@@ -22,21 +32,29 @@ async def _async_fetch_details(session, orderbook_id: int, instrument_type: str)
 
 async def async_fetch_instrument(session, orderbook_id: int) -> dict[str, Any]:
     """Fetch and combine data from the split Avanza endpoints."""
-    data = await pyavanza.get_stock_async(session, orderbook_id)
-    if not data:
-        return {}
+    async with _FETCH_SEMAPHORE:
+        try:
+            async with asyncio.timeout(FETCH_TIMEOUT):
+                data = await pyavanza.get_stock_async(session, orderbook_id)
+                if not data:
+                    return {}
 
-    instrument_type = data.get("instrumentType")
-    details, quote, historical = await asyncio.gather(
-        _async_fetch_details(session, orderbook_id, instrument_type),
-        pyavanza.get_stock_quote_async(session, orderbook_id),
-        pyavanza.get_stock_historical_closing_prices_async(session, orderbook_id),
-    )
+                instrument_type = data.get("instrumentType")
+                details, quote, historical = await asyncio.gather(
+                    _async_fetch_details(session, orderbook_id, instrument_type),
+                    pyavanza.get_stock_quote_async(session, orderbook_id),
+                    pyavanza.get_stock_historical_closing_prices_async(
+                        session, orderbook_id
+                    ),
+                )
 
-    data.update(details or {})
-    data["quote"] = quote or {}
-    data["historicalClosingPrices"] = historical or {}
-    return data
+                data.update(details or {})
+                data["quote"] = quote or {}
+                data["historicalClosingPrices"] = historical or {}
+                return data
+        except TimeoutError:
+            _LOGGER.warning("Timed out fetching instrument %s", orderbook_id)
+            return {}
 
 
 def _as_float(value: Any) -> float | None:
