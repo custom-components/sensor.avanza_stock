@@ -9,6 +9,11 @@ CONF_PURCHASE_PRICE = "purchase_price"
 CONF_CONVERSION_CURRENCY = "conversion_currency"
 CONF_INVERT_CONVERSION_CURRENCY = "invert_conversion_currency"
 
+# Additional holdings of one instrument, stored in the config entry options as
+# a list of dicts. Each holding keeps its own shares and purchase details.
+CONF_HOLDINGS = "holdings"
+CONF_HOLDING_KEY = "key"
+
 # Legacy YAML key, still accepted and configurable from the UI.
 CONF_SHOW_TRENDING_ICON = "show_trending_icon"
 

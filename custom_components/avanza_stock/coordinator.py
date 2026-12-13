@@ -23,6 +23,7 @@ from .const import (
     DOMAIN,
 )
 from .data import async_fetch_instrument, build_values
+from .holdings import Holding, parse_holdings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,6 +47,8 @@ class AvanzaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.currency_override = config.get(CONF_CURRENCY)
         self.show_trending_icon = config.get(CONF_SHOW_TRENDING_ICON, False)
         self.instrument_type: str | None = None
+        self.holdings: tuple[Holding, ...] = parse_holdings(config)
+        self.holding_values: dict[str, dict[str, Any]] = {}
 
         scan_interval = config.get(CONF_SCAN_INTERVAL)
         if isinstance(scan_interval, timedelta):
@@ -73,6 +76,58 @@ class AvanzaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return self.data.get("currency")
         return None
 
+    @property
+    def default_holding(self) -> Holding:
+        """Return the holding configured on the entry itself.
+
+        The holding details stored on the config entry keep their original
+        entities and device, so entries created before holdings existed keep
+        their entity ids and history.
+        """
+        return Holding(
+            key="",
+            shares=self.shares,
+            purchase_price=self.purchase_price,
+            purchase_date=self.purchase_date,
+        )
+
+    def values_for(
+        self,
+        holding: Holding,
+        instrument: dict[str, Any],
+        conversion: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Build the sensor values for one holding of an instrument."""
+        values = build_values(
+            instrument,
+            conversion=conversion,
+            invert=self.invert_conversion_currency,
+            shares=holding.shares,
+            purchase_price=holding.purchase_price,
+        )
+        if self.currency_override:
+            values["currency"] = self.currency_override
+        if holding.purchase_price is not None:
+            values["purchase_price"] = holding.purchase_price
+        if holding.purchase_date:
+            try:
+                values["purchase_date"] = date.fromisoformat(holding.purchase_date)
+            except (TypeError, ValueError):
+                values["purchase_date"] = None
+        return values
+
+    def _build_all(
+        self,
+        instrument: dict[str, Any],
+        conversion: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Build the values for the entry holding and for every extra holding."""
+        self.holding_values = {
+            holding.key: self.values_for(holding, instrument, conversion)
+            for holding in self.holdings
+        }
+        return self.values_for(self.default_holding, instrument, conversion)
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch the instrument and build the shared sensor values."""
         if self.stock_id == 0:
@@ -88,12 +143,7 @@ class AvanzaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 },
                 "historicalClosingPrices": {},
             }
-            values = build_values(
-                instrument,
-                shares=self.shares,
-                purchase_price=self.purchase_price,
-            )
-            return self._with_holding_values(values)
+            return self._build_all(instrument)
 
         session = async_get_clientsession(self.hass)
         instrument = await async_fetch_instrument(session, self.stock_id)
@@ -111,24 +161,4 @@ class AvanzaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
 
         self.instrument_type = instrument.get("instrumentType")
-        values = build_values(
-            instrument,
-            conversion=conversion,
-            invert=self.invert_conversion_currency,
-            shares=self.shares,
-            purchase_price=self.purchase_price,
-        )
-        if self.currency_override:
-            values["currency"] = self.currency_override
-        return self._with_holding_values(values)
-
-    def _with_holding_values(self, values: dict[str, Any]) -> dict[str, Any]:
-        """Add the configured holding details to the values."""
-        if self.purchase_price is not None:
-            values["purchase_price"] = self.purchase_price
-        if self.purchase_date:
-            try:
-                values["purchase_date"] = date.fromisoformat(self.purchase_date)
-            except (TypeError, ValueError):
-                values["purchase_date"] = None
-        return values
+        return self._build_all(instrument, conversion)
