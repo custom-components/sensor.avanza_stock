@@ -1,2 +1,2 @@
-homeassistant>=2024.11
+homeassistant>=2024.12
 pyavanza==0.9.0
