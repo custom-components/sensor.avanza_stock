@@ -368,10 +368,11 @@ async def async_setup_entry(
     )
 ```
 
-If the minimum Home Assistant version stays at 2024.1, use
-`AddEntitiesCallback`; `AddConfigEntryEntitiesCallback` is the newer name. The
-important architectural point is the same: one config entry owns the data, and
-platforms only create entities.
+`AddConfigEntryEntitiesCallback` is the newer name for the entities callback
+and is available at the current minimum Home Assistant version (2024.12); the
+code currently uses the older `AddEntitiesCallback`. The important
+architectural point is the same: one config entry owns the data, and platforms
+only create entities.
 
 ## 3. `entity_registry_enabled_default` and `disabled_by`
 

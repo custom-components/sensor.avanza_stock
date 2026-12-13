@@ -18,7 +18,7 @@ old attribute aliases and replaced the single attribute-heavy sensor with one
 entity per value; see the [release notes][releases]. Prices are delayed by about
 15 minutes.
 
-The integration requires Home Assistant 2024.11 or newer. It is in the Home
+The integration requires Home Assistant 2024.12 or newer. It is in the Home
 Assistant Marketplace catalog. On Home Assistant 2026.11 and newer, HACS is
 built in as the Marketplace; on older versions the same repository still
 installs through HACS. Both use the same catalog and the same `hacs.json`.
