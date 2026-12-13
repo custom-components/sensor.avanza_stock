@@ -72,8 +72,37 @@ default; enable them from the entity settings if you want them.
 The sensors have no extra state attributes. Every value is its own entity, so
 Home Assistant can track and record each value separately.
 
+The Avanza id is fixed when the entry is created. To point an entry at another
+instrument, remove it and add it again.
+
 Set the id to `0` for a holding Avanza does not track. A purchase price and
 currency are then required; the purchase price becomes the price state.
+
+### Several holdings of one instrument
+
+One config entry owns one instrument, so track several positions of the same
+instrument as holdings of that entry. Open the entry's **Configure** dialog and
+choose **Add a holding** for each person or account. A holding has its own name,
+shares, purchase price, and purchase date.
+
+Each holding becomes its own device under the instrument, named after the
+instrument and the holding, for example `Test ETF (Alice)`. It carries the
+per-holding sensors: total value, total change, profit/loss, profit/loss
+percent, total profit/loss, and the diagnostic shares and purchase details.
+Price, change, and the other market data stay on the instrument device, so the
+instrument is still fetched and polled once.
+
+The holding details on **Instrument and default holding** are the position that
+belongs to the entry itself. It keeps the entity ids and the history an entry
+had before holdings existed, so nothing needs to be migrated.
+
+Removing a holding with **Remove a holding** deletes its device and entities
+when you save.
+
+The Configure dialog is a menu; edits are collected while the flow runs and only
+written when you choose **Save changes**. Closing the dialog without saving
+discards them. The Avanza id is not part of the menu: an entry stays pointed at
+the instrument it was created for.
 
 ### Existing YAML configuration
 
@@ -81,6 +110,17 @@ Existing YAML configurations are imported into config entries on startup.
 `scan_interval` (in seconds) and `show_trending_icon` are imported as options.
 `monitored_conditions` is ignored because each value is now an entity. After the
 import you can remove the YAML and manage the instrument from the UI.
+
+YAML could list the same instrument more than once, once per person, with a
+different `name`, `shares`, and purchase details. The first item creates the
+config entry. Every further item with the same Avanza id becomes a holding of
+that entry, labelled with the part of its `name` that is left when the words it
+shares with the entry's instrument are stripped away: `Test ETF Alice` and
+`Alice Test ETF` both become the holding `Alice`, and `Bob Test ETF`
+under an entry named `Alice Test ETF` becomes `Bob`. The import is
+idempotent, so keeping the YAML works: a restart with unchanged YAML changes
+nothing, and editing the shares or the purchase details of an item updates that
+holding in place. Removing an item from the YAML leaves its holding in place.
 
 ### Searching and finding the id
 
