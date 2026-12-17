@@ -46,7 +46,7 @@
       "currency_required": "A currency is required for a manual holding."
     },
     "abort": {
-      "already_configured": "This instrument is already configured.",
+      "already_configured": "This instrument is already configured. Open its options to add another holding.",
       "cannot_connect": "Could not fetch the instrument from Avanza."
     }
   },
@@ -54,9 +54,19 @@
     "step": {
       "init": {
         "title": "Avanza Stock options",
-        "description": "Update the holding details for this instrument.",
+        "description": "The instrument and its market data, plus one holding per person or account. Pick **Save changes** to keep your edits.",
+        "menu_options": {
+          "instrument": "Instrument and default holding",
+          "add_holding": "Add a holding",
+          "edit_holding": "Edit a holding",
+          "remove_holding": "Remove a holding",
+          "save": "Save changes"
+        }
+      },
+      "instrument": {
+        "title": "Instrument and default holding",
+        "description": "The instrument itself and the holding stored on this entry. The Avanza id cannot be changed here; remove the entry and add it again to point it at another instrument.",
         "data": {
-          "id": "Avanza id",
           "name": "Name",
           "shares": "Shares",
           "purchase_price": "Purchase price",
@@ -67,7 +77,48 @@
           "show_trending_icon": "Trending icon",
           "scan_interval": "Update interval (seconds)"
         }
+      },
+      "add_holding": {
+        "title": "Add a holding",
+        "description": "Each holding gets its own device under this instrument, with total value, total change, and profit/loss sensors.",
+        "data": {
+          "name": "Name",
+          "shares": "Shares",
+          "purchase_price": "Purchase price",
+          "purchase_date": "Purchase date"
+        }
+      },
+      "edit_holding": {
+        "title": "Edit a holding",
+        "description": "Choose the holding to edit.",
+        "data": {
+          "holding": "Holding"
+        }
+      },
+      "edit_details": {
+        "title": "Holding details",
+        "data": {
+          "name": "Name",
+          "shares": "Shares",
+          "purchase_price": "Purchase price",
+          "purchase_date": "Purchase date"
+        }
+      },
+      "remove_holding": {
+        "title": "Remove a holding",
+        "description": "The holding, its device, and its sensors are removed when you save.",
+        "data": {
+          "holding": "Holding"
+        }
       }
+    },
+    "error": {
+      "name_required": "A name is required. It labels the holding and its device.",
+      "name_exists": "Another holding of this instrument already uses that name.",
+      "holding_empty": "Set the shares, the purchase price, or both."
+    },
+    "abort": {
+      "no_holdings": "This instrument has no extra holdings to manage yet."
     }
   },
   "entity": {
