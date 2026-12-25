@@ -30,6 +30,7 @@ from .const import (
     CONF_PURCHASE_PRICE,
     CONF_SHARES,
     CONF_SHOW_TRENDING_ICON,
+    CONF_YAML_SOURCES,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
@@ -41,6 +42,11 @@ CONF_QUERY = "query"
 CONF_HIT = "hit"
 CONF_HOLDING = "holding"
 MANUAL_ID = "__manual__"
+
+# Passed from the YAML platform to the import step, never stored as such: the
+# identity of the item, and the identities of all items of its instrument.
+CONF_YAML_SOURCE = "yaml_source"
+CONF_YAML_PRESENT = "yaml_present"
 SEARCH_LIMIT = 20
 
 SEARCH_TYPES = {
@@ -160,7 +166,7 @@ def _scan_interval_seconds(value: Any) -> int | None:
         return None
 
 
-def _unique_id(data: dict[str, Any]) -> str:
+def instrument_unique_id(data: dict[str, Any]) -> str:
     """Return a stable id for one instrument configuration."""
     if data[CONF_ID] == 0:
         return f"0_{data.get(CONF_NAME) or ''}_{data.get(CONF_CURRENCY) or ''}"
@@ -237,9 +243,44 @@ def _holding_numbers(holding: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _same_numbers(first: dict[str, Any], second: dict[str, Any]) -> bool:
-    """Return whether two configurations describe the same position."""
-    return _holding_numbers(first) == _holding_numbers(second)
+def _same_source(first: dict[str, Any], second: dict[str, Any]) -> bool:
+    """Return whether two records identify the same YAML item."""
+    return (first["name"], first["occurrence"]) == (
+        second["name"],
+        second["occurrence"],
+    )
+
+
+def _find_source(
+    sources: list[dict[str, Any]],
+    source: dict[str, Any],
+    present: list[dict[str, Any]],
+) -> int | None:
+    """Return the index of the imported record of a YAML item.
+
+    An unknown item with the numbers of a record that is gone from the YAML is
+    that item under a new name.
+    """
+    for index, item in enumerate(sources):
+        if _same_source(item, source):
+            return index
+    for index, item in enumerate(sources):
+        if _holding_numbers(item) == _holding_numbers(source) and not any(
+            _same_source(item, other) for other in present
+        ):
+            return index
+    return None
+
+
+def _free_label(label: str, stored: list[dict[str, Any]]) -> str:
+    """Return the label, numbered if another holding already uses it."""
+    used = {str(item.get(CONF_NAME) or "").casefold() for item in stored}
+    candidate = label
+    number = 2
+    while candidate.casefold() in used:
+        candidate = f"{label} {number}"
+        number += 1
+    return candidate
 
 
 class AvanzaStockConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -329,7 +370,7 @@ class AvanzaStockConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             user_input = _normalize_optional(user_input)
-            await self.async_set_unique_id(_unique_id(user_input))
+            await self.async_set_unique_id(instrument_unique_id(user_input))
             self._abort_if_unique_id_configured()
 
             if user_input[CONF_ID] == 0:
@@ -382,14 +423,21 @@ class AvanzaStockConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_import(self, import_config: dict[str, Any]):
         """Import an existing YAML configuration."""
         import_config = _normalize_optional(import_config)
+        present = import_config.pop(CONF_YAML_PRESENT)
+        source = {
+            **import_config.pop(CONF_YAML_SOURCE),
+            **_holding_numbers(import_config),
+            CONF_HOLDING_KEY: "",
+        }
         import_config[CONF_SCAN_INTERVAL] = _scan_interval_seconds(
             import_config.get(CONF_SCAN_INTERVAL)
         )
 
-        existing = self._entry_for_unique_id(_unique_id(import_config))
+        existing = self._entry_for_unique_id(instrument_unique_id(import_config))
         if existing is not None:
-            return self._import_holding(existing, import_config)
+            return self._import_holding(existing, import_config, source, present)
 
+        import_config[CONF_YAML_SOURCES] = [source]
         result = await self.async_step_details(import_config)
         if result.get("type") == "form":
             return self.async_abort(reason="cannot_connect")
@@ -404,79 +452,76 @@ class AvanzaStockConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     @callback
     def _import_holding(
-        self, entry: config_entries.ConfigEntry, import_config: dict[str, Any]
+        self,
+        entry: config_entries.ConfigEntry,
+        import_config: dict[str, Any],
+        source: dict[str, Any],
+        present: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        """Import a repeated YAML instrument as a holding of its entry.
+        """Import a YAML item of an instrument that already has an entry.
 
         Older YAML configuration listed the same instrument once per person,
-        with a different name, shares, and purchase details. The unique id only
-        covers the instrument, so those repeats used to be dropped as already
-        configured. They now become holdings instead, and a later YAML edit
-        updates the holding with the same label so restarts stay idempotent.
+        with a different name, shares, and purchase details. The first item is
+        the position on the entry itself and every other item becomes a holding.
+        Each item is imported once and recorded by its YAML identity, never by
+        the entry title or a holding label: those can be edited in the UI.
         """
-        candidate = normalize_holding(import_config)
-        candidate[CONF_NAME] = _import_label(
-            str(import_config.get(CONF_NAME) or ""), entry.title
-        )
-        if candidate[CONF_SHARES] is None and candidate[CONF_PURCHASE_PRICE] is None:
-            _LOGGER.debug(
-                "Skipping YAML item %s of %s: no holding details",
-                candidate[CONF_NAME],
-                entry.title,
-            )
-            return self.async_abort(reason="already_configured")
+        abort = self.async_abort(reason="already_configured")
+        sources = list(entry.data.get(CONF_YAML_SOURCES) or ())
+        options = dict(entry.options)
 
-        if candidate[CONF_NAME].casefold() == entry.title.casefold():
-            return self._sync_default_holding(entry, candidate)
+        index = _find_source(sources, source, present)
+        if index is not None:
+            # Keep the record current so that a later rename is recognized.
+            source[CONF_HOLDING_KEY] = sources[index][CONF_HOLDING_KEY]
+            if sources[index] == source:
+                return abort
+            sources[index] = source
+        elif not sources:
+            # The entry predates the records, so this item is its own position.
+            sources.append(source)
+        else:
+            holding = normalize_holding(import_config)
+            if holding[CONF_SHARES] is None and holding[CONF_PURCHASE_PRICE] is None:
+                _LOGGER.debug(
+                    "Skipping YAML item %s of %s: no holding details",
+                    source["name"],
+                    entry.title,
+                )
+                return abort
 
-        stored = [
-            item
-            for item in entry.options.get(CONF_HOLDINGS) or ()
-            if isinstance(item, dict)
-        ]
-        for index, item in enumerate(stored):
-            if (
-                str(item.get(CONF_NAME) or "").casefold()
-                != candidate[CONF_NAME].casefold()
-            ):
-                continue
-            if _same_numbers(item, candidate):
-                return self.async_abort(reason="already_configured")
-            updated = [*stored]
-            updated[index] = {**item, **_holding_numbers(candidate)}
-            self.hass.config_entries.async_update_entry(
-                entry, options={**entry.options, CONF_HOLDINGS: updated}
-            )
-            _LOGGER.info(
-                "Updated holding %s of %s from YAML", item[CONF_NAME], entry.title
-            )
-            return self.async_abort(reason="already_configured")
+            label = "Holding"
+            if source["name"]:
+                label = _import_label(source["name"], sources[0]["name"] or entry.title)
+            stored = [
+                item
+                for item in options.get(CONF_HOLDINGS) or ()
+                if isinstance(item, dict)
+            ]
+            claimed = {item[CONF_HOLDING_KEY] for item in sources}
+            # A holding that was already added by hand is linked, not repeated.
+            for item in stored:
+                if (
+                    str(item.get(CONF_NAME) or "").casefold() == label.casefold()
+                    and item.get(CONF_HOLDING_KEY) not in claimed
+                ):
+                    holding = item
+                    break
+            else:
+                holding[CONF_NAME] = _free_label(label, stored)
+                options[CONF_HOLDINGS] = [*stored, holding]
+                _LOGGER.info(
+                    "Imported %s as a holding of %s from YAML",
+                    holding[CONF_NAME],
+                    entry.title,
+                )
+            source[CONF_HOLDING_KEY] = holding[CONF_HOLDING_KEY]
+            sources.append(source)
 
         self.hass.config_entries.async_update_entry(
-            entry,
-            options={**entry.options, CONF_HOLDINGS: [*stored, candidate]},
+            entry, data={**entry.data, CONF_YAML_SOURCES: sources}, options=options
         )
-        _LOGGER.info(
-            "Imported %s as a holding of %s from YAML",
-            candidate[CONF_NAME],
-            entry.title,
-        )
-        return self.async_abort(reason="already_configured")
-
-    @callback
-    def _sync_default_holding(
-        self, entry: config_entries.ConfigEntry, candidate: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Update the holding stored on the entry from YAML."""
-        numbers = _holding_numbers(candidate)
-        # The entry options win over the data, so write there to take effect.
-        if _same_numbers({**entry.data, **entry.options}, numbers):
-            return self.async_abort(reason="already_configured")
-        self.hass.config_entries.async_update_entry(
-            entry, options={**entry.options, **numbers}
-        )
-        _LOGGER.info("Updated the holding of %s from YAML", entry.title)
-        return self.async_abort(reason="already_configured")
+        return abort
 
     @staticmethod
     @callback
@@ -514,7 +559,9 @@ class AvanzaStockOptionsFlow(config_entries.OptionsFlow):
             if isinstance(item, dict)
         ]
         self._config = {
-            key: value for key, value in config.items() if key != CONF_HOLDINGS
+            key: value
+            for key, value in config.items()
+            if key not in (CONF_HOLDINGS, CONF_YAML_SOURCES)
         }
         self._loaded = True
 

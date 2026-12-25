@@ -20,7 +20,7 @@ Home Assistant core examples.
 > device (`via_device`), with its own shares, purchase price, purchase date, and
 > the holding-scoped sensors. The entry-level holding keeps the original entity
 > ids and history. Config subentries were considered and rejected because they
-> require Home Assistant 2025.2, while this integration still supports 2024.11;
+> require Home Assistant 2025.2, while this integration still supports 2024.12;
 > the device-per-holding model also survives the same instrument being
 > configured again with a conversion currency, which a single unique id does not.
 
@@ -700,9 +700,9 @@ separate entries:
   `remove_holding`, and `save`. Pending edits only persist in `save`, which also
   deletes the entities and the device of a removed holding.
 - Repeated YAML instruments with the same id merge into the entry as holdings,
-  labelled by their `name` minus the instrument name. The import is idempotent:
-  an unchanged YAML changes nothing, and an edited item updates its holding in
-  place instead of adding another one.
+  labelled by their `name` minus the instrument name. Each item is imported once
+  and recorded in `entry.data["yaml_sources"]` by its YAML name, so renames in
+  the UI cannot duplicate a position and the YAML never overwrites UI edits.
 
 ### Pitfalls to watch
 

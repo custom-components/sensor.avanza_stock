@@ -75,8 +75,9 @@ Assistant".
   `const.py`.
 - YAML is an import path only. `monitored_conditions` is accepted and ignored;
   `scan_interval` and `show_trending_icon` are imported as options. Repeated
-  instruments in the YAML become holdings of the first entry, and the import
-  must stay idempotent across restarts.
+  instruments in the YAML become holdings of the first entry. Each item is
+  imported once and recorded in `data["yaml_sources"]`; never match an item by
+  the entry title or a holding label, and never overwrite stored values.
 - The options flow is a menu (`init`) over `instrument`, the holding steps, and
   `save`; changes only persist in `save`, which is also where removed holdings'
   devices and entities are cleaned up.

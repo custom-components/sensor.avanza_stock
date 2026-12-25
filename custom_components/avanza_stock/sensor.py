@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 from collections.abc import Callable
@@ -34,6 +35,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .config_flow import CONF_YAML_PRESENT, CONF_YAML_SOURCE, instrument_unique_id
 from .const import (
     CONF_CONVERSION_CURRENCY,
     CONF_INVERT_CONVERSION_CURRENCY,
@@ -48,6 +50,11 @@ from .coordinator import AvanzaDataUpdateCoordinator
 from .holdings import Holding
 
 _LOGGER = logging.getLogger(__name__)
+
+# The YAML items seen since startup by instrument, and the lock that imports
+# them one at a time: Home Assistant sets up YAML platform blocks concurrently.
+DATA_YAML_ITEMS = f"{DOMAIN}_yaml_items"
+DATA_YAML_LOCK = f"{DOMAIN}_yaml_lock"
 
 # Recent releases deprecate DeviceInfo(via_device=(domain, id)) in favor of
 # via_device_id, which takes the parent device's registry id; older releases
@@ -615,13 +622,27 @@ async def async_setup_platform(
             instrument[CONF_SHOW_TRENDING_ICON] = show_trending_icon
 
     scan_interval = _scan_interval_seconds(config.get(CONF_SCAN_INTERVAL))
+    seen: dict[str, list[dict[str, Any]]] = hass.data.setdefault(DATA_YAML_ITEMS, {})
     for instrument in instruments:
         instrument[CONF_SCAN_INTERVAL] = scan_interval
-        await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_IMPORT},
-            data=instrument,
-        )
+        # Identify an item by its name, and count the items that share a name.
+        present = seen.setdefault(instrument_unique_id(instrument), [])
+        name = str(instrument[CONF_NAME] or "").strip()
+        source = {
+            "name": name,
+            "occurrence": sum(item["name"] == name for item in present),
+        }
+        present.append(source)
+        instrument[CONF_YAML_SOURCE] = source
+        instrument[CONF_YAML_PRESENT] = present
+
+    async with hass.data.setdefault(DATA_YAML_LOCK, asyncio.Lock()):
+        for instrument in instruments:
+            await hass.config_entries.flow.async_init(
+                DOMAIN,
+                context={"source": config_entries.SOURCE_IMPORT},
+                data=instrument,
+            )
 
 
 class AvanzaStockSensor(CoordinatorEntity[AvanzaDataUpdateCoordinator], SensorEntity):

@@ -14,6 +14,10 @@ CONF_INVERT_CONVERSION_CURRENCY = "invert_conversion_currency"
 CONF_HOLDINGS = "holdings"
 CONF_HOLDING_KEY = "key"
 
+# The YAML items already imported into an entry, stored in the entry data. Each
+# item is imported once, so later edits in the UI are never overwritten.
+CONF_YAML_SOURCES = "yaml_sources"
+
 # Legacy YAML key, still accepted and configurable from the UI.
 CONF_SHOW_TRENDING_ICON = "show_trending_icon"
 

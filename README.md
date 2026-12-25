@@ -76,7 +76,9 @@ The Avanza id is fixed when the entry is created. To point an entry at another
 instrument, remove it and add it again.
 
 Set the id to `0` for a holding Avanza does not track. A purchase price and
-currency are then required; the purchase price becomes the price state.
+currency are then required; the purchase price becomes the price state. Extra
+holdings of such an entry are valued at their own purchase price, or at the
+entry's price when they have none.
 
 ### Several holdings of one instrument
 
@@ -111,16 +113,23 @@ Existing YAML configurations are imported into config entries on startup.
 `monitored_conditions` is ignored because each value is now an entity. After the
 import you can remove the YAML and manage the instrument from the UI.
 
+Each YAML item is imported once. After that the UI owns its values: a restart
+never overwrites them, and later YAML edits to an imported item are ignored.
+
 YAML could list the same instrument more than once, once per person, with a
 different `name`, `shares`, and purchase details. The first item creates the
 config entry. Every further item with the same Avanza id becomes a holding of
 that entry, labelled with the part of its `name` that is left when the words it
 shares with the entry's instrument are stripped away: `Test ETF Alice` and
 `Alice Test ETF` both become the holding `Alice`, and `Bob Test ETF`
-under an entry named `Alice Test ETF` becomes `Bob`. The import is
-idempotent, so keeping the YAML works: a restart with unchanged YAML changes
-nothing, and editing the shares or the purchase details of an item updates that
-holding in place. Removing an item from the YAML leaves its holding in place.
+under an entry named `Alice Test ETF` becomes `Bob`. Items without a name become
+`Holding`, `Holding 2`, and so on.
+
+Keeping the YAML is safe, also after you rename, edit, or remove a holding in the
+UI. An item you add to the YAML later is imported as a new holding, and removing
+an item leaves its holding in place. Items are recognized by their `name`, so do
+not change the name and the numbers of an item at the same time: it would be
+imported again as a new holding.
 
 ### Searching and finding the id
 
