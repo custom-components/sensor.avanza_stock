@@ -29,6 +29,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import frame
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -42,6 +43,7 @@ from custom_components.avanza_stock.const import (  # noqa: E402
     CONF_HOLDING_KEY,
     CONF_HOLDINGS,
     CONF_SHARES,
+    CONF_YAML_SOURCES,
     DOMAIN,
 )
 from custom_components.avanza_stock.holdings import (  # noqa: E402
@@ -97,6 +99,10 @@ class Sandbox:
         link.symlink_to(ROOT / "custom_components" / "avanza_stock")
 
         hass = HomeAssistant(str(self.config_dir))
+        # Newer releases no longer create the device registry on first access.
+        frame.async_setup(hass)
+        if hasattr(dr, "async_setup"):
+            dr.async_setup(hass)
         loader.async_setup(hass)
         hass.config_entries = ConfigEntries(hass, {})
         self.hass = hass
@@ -106,8 +112,10 @@ class Sandbox:
         coordinator.async_get_clientsession = lambda _: self.session
 
         await hass.async_start()
-        await er.async_get(hass).async_load()
+        # The entity registry waits for the other two on newer releases.
         await dr.async_get(hass).async_load()
+        await hass.config_entries.async_initialize()
+        await er.async_get(hass).async_load()
 
     async def stop(self) -> None:
         """Stop the sandbox."""
@@ -189,10 +197,18 @@ class Sandbox:
             f"update interval is {coordinator_obj.update_interval}, expected {seconds}s",
         )
 
-    def device_entities(self, identifier: str) -> list[Any]:
+    def find_device(self, entry_id: str, identifier: str) -> Any:
+        """Return a device of an entry, or None, on every supported release."""
+        for device in dr.async_entries_for_config_entry(
+            dr.async_get(self.hass), entry_id
+        ):
+            if (DOMAIN, identifier) in device.identifiers:
+                return device
+        return None
+
+    def device_entities(self, entry_id: str, identifier: str) -> list[Any]:
         """Return the registry entries of one device of a config entry."""
-        devices = dr.async_get(self.hass)
-        device = devices.async_get_device(identifiers={(DOMAIN, identifier)})
+        device = self.find_device(entry_id, identifier)
         check(device is not None, f"missing device {identifier}")
         return er.async_entries_for_device(
             er.async_get(self.hass), device.id, include_disabled_entities=True
@@ -215,11 +231,12 @@ class Sandbox:
         return expected, enabled
 
     def assert_device_shape(
-        self, identifier: str, prefix: str, holding: Holding, full: bool
+        self, entry_id: str, identifier: str, holding: Holding, full: bool
     ) -> None:
         """Assert the registry entries of one device match its descriptions."""
         expected, expected_enabled = self.expected_keys(holding, full)
-        registered = self.device_entities(identifier)
+        prefix = f"{identifier}_"
+        registered = self.device_entities(entry_id, identifier)
         keys = {item.unique_id.removeprefix(prefix) for item in registered}
         enabled = {
             item.unique_id.removeprefix(prefix)
@@ -249,7 +266,7 @@ class Sandbox:
         coordinator = self.hass.data[DOMAIN][entry.entry_id]
         self.assert_device_shape(
             entry.entry_id,
-            f"{entry.entry_id}_",
+            entry.entry_id,
             coordinator.default_holding,
             full=True,
         )
@@ -259,8 +276,8 @@ class Sandbox:
         )
         for holding in coordinator.holdings:
             self.assert_device_shape(
+                entry.entry_id,
                 f"{entry.entry_id}_{holding.key}",
-                f"{entry.entry_id}_{holding.key}_",
                 holding,
                 full=False,
             )
@@ -444,11 +461,8 @@ class Sandbox:
         self.assert_entity_shape(entry)
 
         alice = self.holding_key(entry, "Alice")
-        devices = dr.async_get(self.hass)
-        parent = devices.async_get_device(identifiers={(DOMAIN, entry.entry_id)})
-        holding_device = devices.async_get_device(
-            identifiers={(DOMAIN, f"{entry.entry_id}_{alice}")}
-        )
+        parent = self.find_device(entry.entry_id, entry.entry_id)
+        holding_device = self.find_device(entry.entry_id, f"{entry.entry_id}_{alice}")
         check(parent is not None, "missing instrument device")
         check(holding_device is not None, "missing holding device")
         check(
@@ -550,10 +564,7 @@ class Sandbox:
             f"holding not removed: {entry.options.get(CONF_HOLDINGS)}",
         )
         check(
-            devices.async_get_device(
-                identifiers={(DOMAIN, f"{entry.entry_id}_{alice}")}
-            )
-            is None,
+            self.find_device(entry.entry_id, f"{entry.entry_id}_{alice}") is None,
             "removed holding device still registered",
         )
         registry = er.async_get(self.hass)
@@ -595,6 +606,33 @@ class Sandbox:
             "manual total value",
         )
 
+        # Every holding is priced at its own purchase price; one without a
+        # purchase price is valued at the entry's price.
+        options = await self.hass.config_entries.options.async_init(entry.entry_id)
+        for holding in (
+            {"name": "Alice", "shares": 10, "purchase_price": 200},
+            {"name": "Bob", "shares": 3},
+        ):
+            options = await self.configure_options(
+                options, {"next_step_id": "add_holding"}
+            )
+            options = await self.configure_options(options, holding)
+        await self.configure_options(options, {"next_step_id": "save"})
+        await self.hass.async_block_till_done()
+        self.assert_entity_shape(entry)
+        for label, key, expected in (
+            ("Alice", "total_value", 2000.0),
+            ("Alice", "total_profit_loss", 0.0),
+            ("Bob", "total_value", 1800.0),
+        ):
+            unique_id = f"{entry.entry_id}_{self.holding_key(entry, label)}_{key}"
+            value = float(self.assert_unique_state(entry, unique_id).state)
+            check(value == expected, f"manual {label} {key}: {value} != {expected}")
+        check(
+            float(self.assert_state(entry, "total_value").state) == 1200.0,
+            "an extra holding changed the manual default holding",
+        )
+
         missing = await self.new_flow()
         missing = await self.configure(missing, {"next_step_id": "manual"})
         missing = await self.configure(missing, {"id": 0, "name": "Other"})
@@ -602,6 +640,37 @@ class Sandbox:
             missing.get("errors", {}).get("base") == "purchase_price_required",
             f"manual validation failed: {missing}",
         )
+
+    async def import_yaml(self, *configs: dict[str, Any]) -> None:
+        """Import YAML platform blocks concurrently, as on every startup."""
+        self.hass.data.pop(sensor.DATA_YAML_ITEMS, None)
+        await asyncio.gather(
+            *(
+                sensor.async_setup_platform(self.hass, config, lambda entities: None)
+                for config in configs
+            )
+        )
+        await self.hass.async_block_till_done()
+
+    def positions(self, entry: Any) -> list[tuple[Any, ...]]:
+        """Return the label and numbers of the default and extra holdings."""
+        default = self.hass.data[DOMAIN][entry.entry_id].default_holding
+        return [
+            (item.label, item.shares, item.purchase_price)
+            for item in (default, *parse_holdings(entry.options))
+        ]
+
+    def assert_positions(
+        self, entry: Any, expected: list[tuple[Any, ...]], message: str
+    ) -> None:
+        """Assert the default and extra holdings of an entry."""
+        actual = self.positions(entry)
+        check(actual == expected, f"{message}: {actual}, expected {expected}")
+
+    async def reset_yaml(self) -> None:
+        """Remove the entry of the YAML instrument."""
+        await self.hass.config_entries.async_remove(self.entry(ETF_ID).entry_id)
+        await self.hass.async_block_till_done()
 
     async def scenario_yaml(self) -> None:
         """Exercise the YAML import path, deprecated keys, and repeated stocks."""
@@ -633,8 +702,7 @@ class Sandbox:
             "show_trending_icon": True,
             "scan_interval": timedelta(minutes=5),
         }
-        await sensor.async_setup_platform(self.hass, yaml_config, lambda entities: None)
-        await self.hass.async_block_till_done()
+        await self.import_yaml(yaml_config)
 
         entry = self.entry(ETF_ID)
         check("monitored_conditions" not in entry.data, "deprecated key was stored")
@@ -661,13 +729,10 @@ class Sandbox:
             entry, f"{entry.entry_id}_{carol[CONF_HOLDING_KEY]}_total_value"
         )
 
-        # A second YAML import, as on every restart, must not duplicate holdings.
-        await sensor.async_setup_platform(self.hass, yaml_config, lambda entities: None)
-        await self.hass.async_block_till_done()
-        check(
-            len(entry.options.get(CONF_HOLDINGS) or ()) == 2,
-            f"YAML import is not idempotent: {entry.options.get(CONF_HOLDINGS)}",
-        )
+        # A second import, as on every restart, changes nothing.
+        imported = [(None, 2.0, None), ("Bob", 5.0, 50.0), ("Carol", 3.0, 100.0)]
+        await self.import_yaml(yaml_config)
+        self.assert_positions(entry, imported, "YAML import is not idempotent")
         same_instrument = [
             item
             for item in self.hass.config_entries.async_entries(DOMAIN)
@@ -678,55 +743,115 @@ class Sandbox:
             f"YAML import created a second entry: {same_instrument}",
         )
 
-        # Editing the YAML must update the holding instead of adding a second one.
-        edited = {
-            **yaml_config,
-            "stock": [
-                yaml_config["stock"][0],
-                {**yaml_config["stock"][1], "shares": 4},
-                yaml_config["stock"][2],
-            ],
-        }
-        await sensor.async_setup_platform(self.hass, edited, lambda entities: None)
-        await self.hass.async_block_till_done()
-        holdings = entry.options.get(CONF_HOLDINGS) or ()
-        check(len(holdings) == 2, f"YAML edit duplicated a holding: {holdings}")
-        check(
-            self.holding(entry, "Bob")[CONF_HOLDING_KEY] == bob[CONF_HOLDING_KEY],
-            "YAML edit replaced the holding key and lost its history",
+        # After the import the UI owns the values: changed or absent YAML
+        # fields must not overwrite or clear them.
+        alice_item, bob_item, carol_item = yaml_config["stock"]
+        edited = [
+            {**alice_item, "shares": 7},
+            {"id": ETF_ID, "name": "Bob Test ETF", "shares": 4},
+            carol_item,
+        ]
+        await self.import_yaml({**yaml_config, "stock": edited})
+        self.assert_positions(entry, imported, "a YAML edit changed a holding")
+
+        # Renames in the UI, to a label equal to the entry title even, and in
+        # the YAML must not detach a holding from its YAML item.
+        options = await self.hass.config_entries.options.async_init(entry.entry_id)
+        options = await self.configure_options(options, {"next_step_id": "instrument"})
+        options = await self.configure_options(
+            options, {"name": "Family Fund", "shares": 2}
         )
-        check(
-            self.holding(entry, "Bob").get(CONF_SHARES) == 4.0,
-            f"YAML edit was not applied: {holdings}",
+        options = await self.configure_options(
+            options, {"next_step_id": "edit_holding"}
         )
-        check(
-            self.holding(entry, "Carol")[CONF_HOLDING_KEY] == carol[CONF_HOLDING_KEY],
-            "editing one holding replaced another",
+        options = await self.configure_options(
+            options, {"holding": bob[CONF_HOLDING_KEY]}
+        )
+        options = await self.configure_options(
+            options, {"name": "Family Fund", "shares": 6, "purchase_price": 50}
+        )
+        await self.configure_options(options, {"next_step_id": "save"})
+        await self.import_yaml(yaml_config)
+        renamed = [
+            (None, 2.0, None),
+            ("Family Fund", 6.0, 50.0),
+            ("Carol", 3.0, 100.0),
+        ]
+        self.assert_positions(entry, renamed, "a UI rename broke the YAML import")
+        yaml_renamed = [
+            {**alice_item, "name": "Alice Test ETF"},
+            bob_item,
+            {**carol_item, "name": "Caroline Test ETF"},
+        ]
+        await self.import_yaml({**yaml_config, "stock": yaml_renamed})
+        self.assert_positions(entry, renamed, "a YAML rename added a holding")
+
+        # A new item is added wherever it is listed, with a label derived from
+        # the YAML even though the entry was renamed.
+        dave = {"id": ETF_ID, "name": "Test ETF Dave", "shares": 1}
+        await self.import_yaml({**yaml_config, "stock": [dave, *yaml_renamed]})
+        self.assert_positions(
+            entry, [*renamed, ("Dave", 1.0, None)], "a new YAML item was not added"
         )
 
-        # Editing the item that created the entry updates its default holding.
-        coordinator = self.hass.data[DOMAIN][entry.entry_id]
-        check(
-            coordinator.shares == 2.0,
-            f"unexpected default holding shares: {coordinator.shares}",
+        # A holding removed in the UI stays removed.
+        options = await self.hass.config_entries.options.async_init(entry.entry_id)
+        options = await self.configure_options(
+            options, {"next_step_id": "remove_holding"}
         )
-        default_edited = {
-            **yaml_config,
-            "stock": [{**yaml_config["stock"][0], "shares": 7}, *edited["stock"][1:]],
+        options = await self.configure_options(
+            options, {"holding": self.holding_key(entry, "Dave")}
+        )
+        await self.configure_options(options, {"next_step_id": "save"})
+        await self.import_yaml({**yaml_config, "stock": [dave, *yaml_renamed]})
+        self.assert_positions(entry, renamed, "the YAML restored a removed holding")
+        self.assert_entity_shape(entry)
+
+        # An entry from before the import was recorded: its first item is the
+        # entry's own position and a holding with a matching label is linked.
+        self.hass.config_entries.async_update_entry(
+            entry,
+            title="Test ETF Alice",
+            data={k: v for k, v in entry.data.items() if k != CONF_YAML_SOURCES},
+            options={**entry.options, CONF_HOLDINGS: [bob]},
+        )
+        await self.import_yaml(yaml_config)
+        self.assert_positions(entry, imported, "upgrading an entry failed")
+        check(
+            self.holding_key(entry, "Bob") == bob[CONF_HOLDING_KEY],
+            "upgrading an entry replaced a holding",
+        )
+
+        # Unnamed repeats are separate positions.
+        await self.reset_yaml()
+        unnamed = {
+            "stock": [
+                {"id": ETF_ID, "shares": 1},
+                {"id": ETF_ID, "shares": 9, "purchase_price": 20},
+                {"id": ETF_ID, "shares": 4},
+            ]
         }
-        await sensor.async_setup_platform(
-            self.hass, default_edited, lambda entities: None
-        )
-        await self.hass.async_block_till_done()
-        check(
-            self.hass.data[DOMAIN][entry.entry_id].shares == 7.0,
-            "the YAML edit of the default holding was not applied",
-        )
-        self.assert_entity_shape(self.entry(ETF_ID))
-        check(
-            len(self.entry(ETF_ID).options.get(CONF_HOLDINGS) or ()) == 2,
-            "editing the default holding duplicated the YAML holdings",
-        )
+        for _ in range(2):
+            await self.import_yaml(unnamed)
+            self.assert_positions(
+                self.entry(ETF_ID),
+                [(None, 1.0, None), ("Holding", 9.0, 20.0), ("Holding 2", 4.0, None)],
+                "unnamed YAML items were not kept apart",
+            )
+
+        # Two platform blocks are set up concurrently, here with equal numbers.
+        await self.reset_yaml()
+        blocks = [
+            {"stock": ETF_ID, "name": "Test ETF Alice", "shares": 2},
+            {"stock": ETF_ID, "name": "Test ETF Bob", "shares": 2},
+        ]
+        for _ in range(2):
+            await self.import_yaml(*blocks)
+            self.assert_positions(
+                self.entry(ETF_ID),
+                [(None, 2.0, None), ("Bob", 2.0, None)],
+                "separate YAML blocks were not imported",
+            )
 
     def assert_translations(self) -> None:
         """Assert descriptions and translations cover the same keys."""
