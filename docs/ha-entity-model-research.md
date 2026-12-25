@@ -13,6 +13,16 @@ Home Assistant core examples.
 > (2.0.0). The integration stops synthesizing the old attribute aliases and
 > exposes the new API payload shape directly. Phase 2 adds the multi-sensor
 > entity model described below.
+>
+> **Project decision (2026-12-13):** One config entry owns one instrument and
+> can own several holdings, stored in the entry options and edited from the
+> options menu. Every extra holding is its own device under the instrument
+> device (`via_device`), with its own shares, purchase price, purchase date, and
+> the holding-scoped sensors. The entry-level holding keeps the original entity
+> ids and history. Config subentries were considered and rejected because they
+> require Home Assistant 2025.2, while this integration still supports 2024.12;
+> the device-per-holding model also survives the same instrument being
+> configured again with a conversion currency, which a single unique id does not.
 
 ## TL;DR
 
@@ -668,6 +678,32 @@ and most optional values disabled.
   them in a major release ([Migrate unique
   IDs](https://contributors.home-assistant.io/core/integrations/entity-registry/)).
 
+### Phase 3: several holdings of one instrument
+
+Implemented 2026-12-13. One config entry keeps owning one instrument, so the
+positions of several people or accounts are holdings of that entry rather than
+separate entries:
+
+- Holdings live in `entry.options["holdings"]` as dicts with a random, stable
+  `key`. Labels are user-editable and never feed the key, so a rename keeps the
+  device, entities, and history.
+- The entry-level `shares`, `purchase_price`, and `purchase_date` stay the
+  default holding on the instrument device and keep `{entry_id}_{key}` unique
+  IDs, so entries created before holdings existed keep their entity IDs.
+- Every extra holding is its own device,
+  `identifiers={(DOMAIN, f"{entry_id}_{key}")}` with `via_device` pointing at
+  the instrument device, and `unique_id = f"{entry_id}_{key}_{description.key}"`.
+- Descriptions that depend on a holding's shares or purchase price carry
+  `holding_scope=True`. They are created on the default holding device and on
+  every extra holding device; the rest of the values stay on the instrument.
+- The options flow is a menu over `instrument`, `add_holding`, `edit_holding`,
+  `remove_holding`, and `save`. Pending edits only persist in `save`, which also
+  deletes the entities and the device of a removed holding.
+- Repeated YAML instruments with the same id merge into the entry as holdings,
+  labelled by their `name` minus the instrument name. Each item is imported once
+  and recorded in `entry.data["yaml_sources"]` by its YAML name, so renames in
+  the UI cannot duplicate a position and the YAML never overwrites UI edits.
+
 ### Pitfalls to watch
 
 - **Name-based `unique_id`.** The current ID changes when the configured name
@@ -678,6 +714,9 @@ and most optional values disabled.
   Include a stable instance discriminator, such as a config entry or subentry ID
   ([The entity
   registry](https://contributors.home-assistant.io/core/entities/registry/)).
+  Holding several positions of one instrument is now handled inside the entry:
+  each holding has its own random key, so neither the device identifier nor the
+  entity unique IDs collide.
 - **`MONETARY` plus `MEASUREMENT`.** Invalid per the sensor docs. Choose
   `None` + `MEASUREMENT` or `MONETARY` + no state class ([Sensor
   entity](https://contributors.home-assistant.io/core/entities/sensor/)).

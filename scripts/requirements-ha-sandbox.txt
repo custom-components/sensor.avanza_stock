@@ -1,2 +1,3 @@
 homeassistant>=2024.12
 pyavanza==0.9.0
+voluptuous-serialize

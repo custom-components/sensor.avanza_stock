@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -28,10 +30,12 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .config_flow import CONF_YAML_PRESENT, CONF_YAML_SOURCE, instrument_unique_id
 from .const import (
     CONF_CONVERSION_CURRENCY,
     CONF_INVERT_CONVERSION_CURRENCY,
@@ -43,8 +47,23 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import AvanzaDataUpdateCoordinator
+from .holdings import Holding
 
 _LOGGER = logging.getLogger(__name__)
+
+# The YAML items seen since startup by instrument, and the lock that imports
+# them one at a time: Home Assistant sets up YAML platform blocks concurrently.
+DATA_YAML_ITEMS = f"{DOMAIN}_yaml_items"
+DATA_YAML_LOCK = f"{DOMAIN}_yaml_lock"
+
+# Recent releases deprecate DeviceInfo(via_device=(domain, id)) in favor of
+# via_device_id, which takes the parent device's registry id; older releases
+# only accept the tuple form. Pick whichever parameter the installed release
+# understands. The kwarg is forwarded through a dict so both typings stay valid.
+_VIA_DEVICE_ID_SUPPORTED = (
+    "via_device_id"
+    in inspect.signature(dr.DeviceRegistry.async_get_or_create).parameters
+)
 
 STOCK_SCHEMA = vol.Schema(
     {
@@ -85,6 +104,9 @@ class AvanzaStockSensorEntityDescription(SensorEntityDescription):
     value_fn: Callable[[dict[str, Any]], Any]
     requires_shares: bool = False
     requires_purchase_price: bool = False
+    # Values that belong to a holding rather than to the instrument. They are
+    # also created for every extra holding, on its own device.
+    holding_scope: bool = False
 
 
 def _sensor(
@@ -99,6 +121,7 @@ def _sensor(
     diagnostic: bool = False,
     requires_shares: bool = False,
     requires_purchase_price: bool = False,
+    holding_scope: bool = False,
 ) -> AvanzaStockSensorEntityDescription:
     """Create a sensor description."""
     return AvanzaStockSensorEntityDescription(
@@ -114,6 +137,7 @@ def _sensor(
         value_fn=lambda values: values.get(key),
         requires_shares=requires_shares,
         requires_purchase_price=requires_purchase_price,
+        holding_scope=holding_scope,
     )
 
 
@@ -162,6 +186,7 @@ SENSOR_TYPES: tuple[AvanzaStockSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.MONETARY,
         icon="mdi:cash-multiple",
         requires_shares=True,
+        holding_scope=True,
     ),
     _sensor(
         "total_change",
@@ -169,6 +194,7 @@ SENSOR_TYPES: tuple[AvanzaStockSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.MONETARY,
         icon="mdi:trending-up",
         requires_shares=True,
+        holding_scope=True,
     ),
     _sensor(
         "profit_loss",
@@ -176,6 +202,7 @@ SENSOR_TYPES: tuple[AvanzaStockSensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.MONETARY,
         icon="mdi:cash-check",
         requires_purchase_price=True,
+        holding_scope=True,
     ),
     _sensor(
         "profit_loss_percent",
@@ -184,6 +211,7 @@ SENSOR_TYPES: tuple[AvanzaStockSensorEntityDescription, ...] = (
         unit="%",
         icon="mdi:percent",
         requires_purchase_price=True,
+        holding_scope=True,
     ),
     _sensor(
         "total_profit_loss",
@@ -192,6 +220,7 @@ SENSOR_TYPES: tuple[AvanzaStockSensorEntityDescription, ...] = (
         icon="mdi:cash-check",
         requires_shares=True,
         requires_purchase_price=True,
+        holding_scope=True,
     ),
     _sensor(
         "purchase_price",
@@ -200,6 +229,7 @@ SENSOR_TYPES: tuple[AvanzaStockSensorEntityDescription, ...] = (
         icon="mdi:cash",
         enabled_default=False,
         diagnostic=True,
+        holding_scope=True,
     ),
     _sensor(
         "purchase_date",
@@ -208,6 +238,7 @@ SENSOR_TYPES: tuple[AvanzaStockSensorEntityDescription, ...] = (
         icon="mdi:calendar",
         enabled_default=False,
         diagnostic=True,
+        holding_scope=True,
     ),
     _sensor(
         "high",
@@ -488,8 +519,22 @@ for _suffix, _label in _PERIOD_NAMES.items():
             icon="mdi:cash",
             enabled_default=False,
             requires_shares=True,
+            holding_scope=True,
         ),
     )
+
+
+def _descriptions_for(holding: Holding) -> list[AvanzaStockSensorEntityDescription]:
+    """Return the descriptions that have a value for one holding."""
+    return [
+        description
+        for description in SENSOR_TYPES
+        if (not description.requires_shares or holding.shares is not None)
+        and (
+            not description.requires_purchase_price
+            or holding.purchase_price is not None
+        )
+    ]
 
 
 async def async_setup_entry(
@@ -499,15 +544,27 @@ async def async_setup_entry(
 ) -> None:
     """Set up the Avanza Stock sensors from a config entry."""
     coordinator: AvanzaDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
-    entities = [
+    # Register the instrument device up front so holding devices can link to
+    # it by id on releases where a via_device tuple is deprecated.
+    parent_device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        manufacturer="Avanza",
+        model=coordinator.instrument_type,
+        entry_type=DeviceEntryType.SERVICE,
+        configuration_url="https://www.avanza.se",
+        name=entry.title,
+    )
+    entities: list[AvanzaStockSensor] = [
         AvanzaStockSensor(coordinator, description)
-        for description in SENSOR_TYPES
-        if (not description.requires_shares or coordinator.shares is not None)
-        and (
-            not description.requires_purchase_price
-            or coordinator.purchase_price is not None
-        )
+        for description in _descriptions_for(coordinator.default_holding)
     ]
+    for holding in coordinator.holdings:
+        entities.extend(
+            AvanzaStockSensor(coordinator, description, holding, parent_device.id)
+            for description in _descriptions_for(holding)
+            if description.holding_scope
+        )
     async_add_entities(entities)
 
 
@@ -565,13 +622,29 @@ async def async_setup_platform(
             instrument[CONF_SHOW_TRENDING_ICON] = show_trending_icon
 
     scan_interval = _scan_interval_seconds(config.get(CONF_SCAN_INTERVAL))
+    seen: dict[str, list[dict[str, Any]]] = hass.data.setdefault(DATA_YAML_ITEMS, {})
     for instrument in instruments:
         instrument[CONF_SCAN_INTERVAL] = scan_interval
-        await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_IMPORT},
-            data=instrument,
-        )
+        # Identify an item by its name, and count the items that share a name.
+        present = seen.setdefault(instrument_unique_id(instrument), [])
+        name = str(instrument[CONF_NAME] or "").strip()
+        source = {
+            "name": name,
+            "occurrence": sum(item["name"] == name for item in present),
+        }
+        present.append(source)
+        instrument[CONF_YAML_SOURCE] = source
+        instrument[CONF_YAML_PRESENT] = present
+
+    # Let the other platform blocks add their items before any is matched.
+    await asyncio.sleep(0)
+    async with hass.data.setdefault(DATA_YAML_LOCK, asyncio.Lock()):
+        for instrument in instruments:
+            await hass.config_entries.flow.async_init(
+                DOMAIN,
+                context={"source": config_entries.SOURCE_IMPORT},
+                data=instrument,
+            )
 
 
 class AvanzaStockSensor(CoordinatorEntity[AvanzaDataUpdateCoordinator], SensorEntity):
@@ -584,19 +657,46 @@ class AvanzaStockSensor(CoordinatorEntity[AvanzaDataUpdateCoordinator], SensorEn
         self,
         coordinator: AvanzaDataUpdateCoordinator,
         description: AvanzaStockSensorEntityDescription,
+        holding: Holding | None = None,
+        parent_device_id: str | None = None,
     ) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator)
         self.entity_description = description
-        self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
+        self.holding = holding
+
+        entry_id = coordinator.entry.entry_id
+        via_kwargs: dict[str, Any] = {}
+        if holding is None:
+            self._attr_unique_id = f"{entry_id}_{description.key}"
+            identifiers = {(DOMAIN, entry_id)}
+            device_name = coordinator.entry.title
+        else:
+            holding_device = f"{entry_id}_{holding.key}"
+            self._attr_unique_id = f"{holding_device}_{description.key}"
+            identifiers = {(DOMAIN, holding_device)}
+            device_name = holding.device_name(coordinator.entry.title)
+            if _VIA_DEVICE_ID_SUPPORTED and parent_device_id:
+                via_kwargs["via_device_id"] = parent_device_id
+            else:
+                via_kwargs["via_device"] = (DOMAIN, entry_id)
+
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, coordinator.entry.entry_id)},
-            name=coordinator.entry.title,
+            identifiers=identifiers,
+            name=device_name,
             manufacturer="Avanza",
             model=coordinator.instrument_type,
             entry_type=DeviceEntryType.SERVICE,
             configuration_url="https://www.avanza.se",
+            **via_kwargs,
         )
+
+    @property
+    def _values(self) -> dict[str, Any] | None:
+        """Return the values this sensor reads from."""
+        if self.holding is None:
+            return self.coordinator.data
+        return self.coordinator.holding_values.get(self.holding.key)
 
     @property
     def icon(self) -> str | None:
@@ -614,9 +714,10 @@ class AvanzaStockSensor(CoordinatorEntity[AvanzaDataUpdateCoordinator], SensorEn
     @property
     def native_value(self) -> Any:
         """Return the sensor value."""
-        if self.coordinator.data is None:
+        values = self._values
+        if values is None:
             return None
-        return self.coordinator.data.get(self.entity_description.key)
+        return values.get(self.entity_description.key)
 
     @property
     def native_unit_of_measurement(self) -> str | None:
@@ -635,6 +736,6 @@ class AvanzaStockSensor(CoordinatorEntity[AvanzaDataUpdateCoordinator], SensorEn
             return False
         return (
             super().available
-            and self.coordinator.data is not None
+            and self._values is not None
             and self.native_value is not None
         )
