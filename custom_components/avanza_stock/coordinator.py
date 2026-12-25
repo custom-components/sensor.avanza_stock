@@ -128,22 +128,34 @@ class AvanzaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         return self.values_for(self.default_holding, instrument, conversion)
 
+    def _manual_instrument(self, holding: Holding) -> dict[str, Any]:
+        """Return an instrument priced at the purchase price of a holding.
+
+        A holding without a purchase price is valued at the entry's price.
+        """
+        price = holding.purchase_price
+        return {
+            "instrumentType": "MANUAL",
+            "name": self.entry.title,
+            "listing": {"currency": self.currency_override},
+            "quote": {
+                "last": self.purchase_price if price is None else price,
+                "change": 0,
+                "changePercent": 0,
+            },
+            "historicalClosingPrices": {},
+        }
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch the instrument and build the shared sensor values."""
         if self.stock_id == 0:
             self.instrument_type = "MANUAL"
-            instrument = {
-                "instrumentType": "MANUAL",
-                "name": self.entry.title,
-                "listing": {"currency": self.currency_override},
-                "quote": {
-                    "last": self.purchase_price,
-                    "change": 0,
-                    "changePercent": 0,
-                },
-                "historicalClosingPrices": {},
+            self.holding_values = {
+                holding.key: self.values_for(holding, self._manual_instrument(holding))
+                for holding in self.holdings
             }
-            return self._build_all(instrument)
+            default = self.default_holding
+            return self.values_for(default, self._manual_instrument(default))
 
         session = async_get_clientsession(self.hass)
         instrument = await async_fetch_instrument(session, self.stock_id)
