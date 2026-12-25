@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.1.0](https://github.com/custom-components/sensor.avanza_stock/compare/v2.0.1...v2.1.0) (2026-12-25)
+
+
+### Features
+
+* track several holdings of one instrument ([#242](https://github.com/custom-components/sensor.avanza_stock/issues/242)) ([9cc36bb](https://github.com/custom-components/sensor.avanza_stock/commit/9cc36bbcba21ecbbbae7025569b9f58c0b6b0a06))
+
+
+### Bug Fixes
+
+* bound concurrent Avanza API fetches ([#246](https://github.com/custom-components/sensor.avanza_stock/issues/246)) ([4446de1](https://github.com/custom-components/sensor.avanza_stock/commit/4446de19bb5cc6d61ec78948548b280c1a662954)), refs [#240](https://github.com/custom-components/sensor.avanza_stock/issues/240)
+* require Home Assistant 2024.12 or newer ([#248](https://github.com/custom-components/sensor.avanza_stock/issues/248)) ([ab4fb3b](https://github.com/custom-components/sensor.avanza_stock/commit/ab4fb3b40fa0a2415d5f971ea3c1052fe713a584))
+
 ## [2.0.1](https://github.com/custom-components/sensor.avanza_stock/compare/v2.0.0...v2.0.1) (2026-12-11)
 
 
