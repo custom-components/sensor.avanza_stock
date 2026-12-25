@@ -14,6 +14,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import (
     CONF_CONVERSION_CURRENCY,
+    CONF_HOLDINGS,
     CONF_INVERT_CONVERSION_CURRENCY,
     CONF_PURCHASE_DATE,
     CONF_PURCHASE_PRICE,
@@ -126,7 +127,12 @@ class AvanzaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             holding.key: self.values_for(holding, instrument, conversion)
             for holding in self.holdings
         }
-        return self.values_for(self.default_holding, instrument, conversion)
+        # Entities are only notified when the returned data changes, so it must
+        # include the values of the extra holdings.
+        return {
+            **self.values_for(self.default_holding, instrument, conversion),
+            CONF_HOLDINGS: self.holding_values,
+        }
 
     def _manual_instrument(self, holding: Holding) -> dict[str, Any]:
         """Return an instrument priced at the purchase price of a holding.
