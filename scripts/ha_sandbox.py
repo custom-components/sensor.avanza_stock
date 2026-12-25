@@ -30,6 +30,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import frame
+from homeassistant.util.async_ import create_eager_task
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -505,6 +506,19 @@ class Sandbox:
             "holding purchase date entity is missing",
         )
 
+        # The coordinator only notifies its entities when its data changes, so
+        # the data must differ when only an extra holding has a new value.
+        instrument = {"quote": {"last": 0.01}, "listing": {"currency": "SEK"}}
+        coordinator.shares = coordinator.purchase_price = None
+        before, after = (
+            coordinator._build_all(
+                instrument, {"quote": {"last": rate}, "listing": {"currency": "SEK"}}
+            )
+            for rate in (10.0001, 10.0004)
+        )
+        check(before["price"] == after["price"], "the price was expected to round")
+        check(before != after, "a changed holding value does not notify its entities")
+
         options = await self.hass.config_entries.options.async_init(entry.entry_id)
         options = await self.configure_options(
             options, {"next_step_id": "edit_holding"}
@@ -646,7 +660,11 @@ class Sandbox:
         self.hass.data.pop(sensor.DATA_YAML_ITEMS, None)
         await asyncio.gather(
             *(
-                sensor.async_setup_platform(self.hass, config, lambda entities: None)
+                create_eager_task(
+                    sensor.async_setup_platform(
+                        self.hass, config, lambda entities: None
+                    )
+                )
                 for config in configs
             )
         )
@@ -852,6 +870,31 @@ class Sandbox:
                 [(None, 2.0, None), ("Bob", 2.0, None)],
                 "separate YAML blocks were not imported",
             )
+
+        # A new block listed first, with the numbers of a known item, must not
+        # be mistaken for that item under a new name.
+        carol_block = {**blocks[0], "name": "Test ETF Carol"}
+        await self.import_yaml(carol_block, *blocks)
+        entry = self.entry(ETF_ID)
+        self.assert_positions(
+            entry,
+            [(None, 2.0, None), ("Bob", 2.0, None), ("Carol", 2.0, None)],
+            "a new YAML block took over another item",
+        )
+
+        # A new item is not dropped when a holding with other numbers already
+        # has its label.
+        manual = {CONF_HOLDING_KEY: "manual", "name": "Dave", "shares": 1.0}
+        self.hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_HOLDINGS: [manual]}
+        )
+        dave_block = {**blocks[0], "name": "Test ETF Dave", "shares": 5}
+        await self.import_yaml(carol_block, *blocks, dave_block)
+        self.assert_positions(
+            entry,
+            [(None, 2.0, None), ("Dave", 1.0, None), ("Dave 2", 5.0, None)],
+            "a YAML item with a used label was dropped",
+        )
 
     def assert_translations(self) -> None:
         """Assert descriptions and translations cover the same keys."""

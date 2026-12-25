@@ -636,6 +636,8 @@ async def async_setup_platform(
         instrument[CONF_YAML_SOURCE] = source
         instrument[CONF_YAML_PRESENT] = present
 
+    # Let the other platform blocks add their items before any is matched.
+    await asyncio.sleep(0)
     async with hass.data.setdefault(DATA_YAML_LOCK, asyncio.Lock()):
         for instrument in instruments:
             await hass.config_entries.flow.async_init(

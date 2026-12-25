@@ -504,6 +504,7 @@ class AvanzaStockConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if (
                     str(item.get(CONF_NAME) or "").casefold() == label.casefold()
                     and item.get(CONF_HOLDING_KEY) not in claimed
+                    and _holding_numbers(item) == _holding_numbers(source)
                 ):
                     holding = item
                     break
