@@ -619,9 +619,13 @@ class AvanzaStockOptionsFlow(config_entries.OptionsFlow):
             for item in entities:
                 if item.unique_id and item.unique_id.startswith(prefix):
                     entity_registry.async_remove(item.entity_id)
-            device = device_registry.async_get_device(
-                identifiers={(DOMAIN, f"{entry_id}_{key}")}
-            )
+            identifier = (DOMAIN, f"{entry_id}_{key}")
+            if hasattr(device_registry, "async_get_device_by_identifier"):
+                device = device_registry.async_get_device_by_identifier(
+                    identifier, entry_id
+                )
+            else:
+                device = device_registry.async_get_device(identifiers={identifier})
             if device is not None:
                 device_registry.async_remove_device(device.id)
         self._removed = []
