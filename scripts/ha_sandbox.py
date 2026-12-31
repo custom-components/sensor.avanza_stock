@@ -100,8 +100,10 @@ class Sandbox:
         link.symlink_to(ROOT / "custom_components" / "avanza_stock")
 
         hass = HomeAssistant(str(self.config_dir))
+        # The oldest supported release has no frame setup.
+        if hasattr(frame, "async_setup"):
+            frame.async_setup(hass)
         # Newer releases no longer create the device registry on first access.
-        frame.async_setup(hass)
         if hasattr(dr, "async_setup"):
             dr.async_setup(hass)
         loader.async_setup(hass)

@@ -25,6 +25,21 @@ nix --extra-experimental-features 'nix-command flakes' shell \
 `gcc` is required because `lru-dict` has no wheel on this platform. Done when
 `/tmp/ha-avanza-venv/bin/python -c "import homeassistant, pyavanza"` exits 0.
 
+### Oldest supported release
+
+For changes that depend on the Home Assistant version, also test the minimum in
+`hacs.json`. Use a second environment, created in the same `nix shell`:
+
+```sh
+python -m venv /tmp/ha-avanza-venv-oldest
+/tmp/ha-avanza-venv-oldest/bin/pip install homeassistant==2024.12.0 \
+  'pycares<5' pyavanza==0.9.0 voluptuous-serialize
+```
+
+`pycares<5` is required because the `aiodns` that 2024.12 pins fails every
+request with newer versions. Pass a separate `--config-dir` under `/tmp` when
+running both environments at the same time.
+
 ## 2. Run the scenarios
 
 From the repository root:
