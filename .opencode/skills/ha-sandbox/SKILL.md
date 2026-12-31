@@ -25,12 +25,36 @@ nix --extra-experimental-features 'nix-command flakes' shell \
 `gcc` is required because `lru-dict` has no wheel on this platform. Done when
 `/tmp/ha-avanza-venv/bin/python -c "import homeassistant, pyavanza"` exits 0.
 
+### Oldest supported release
+
+For changes that depend on the Home Assistant version, also test the minimum in
+`hacs.json` in a second environment:
+
+```sh
+nix --extra-experimental-features 'nix-command flakes' shell \
+  nixpkgs#python313 nixpkgs#gcc nixpkgs#pkg-config --command bash -c '
+    python -m venv /tmp/ha-avanza-venv-oldest
+    /tmp/ha-avanza-venv-oldest/bin/pip install homeassistant==2024.12.0 \
+      "pycares<5" pyavanza==0.9.0 voluptuous-serialize
+  '
+```
+
+`pycares<5` is required because the `aiodns` that 2024.12 pins fails every
+request with newer versions.
+
 ## 2. Run the scenarios
 
 From the repository root:
 
 ```sh
 /tmp/ha-avanza-venv/bin/python scripts/ha_sandbox.py --scenario all
+```
+
+For the oldest supported release, use its own environment and config directory:
+
+```sh
+/tmp/ha-avanza-venv-oldest/bin/python scripts/ha_sandbox.py --scenario all \
+  --config-dir /tmp/ha-avanza-config-oldest
 ```
 
 Use `--scenario search`, `manual`, or `yaml` for a single path. The harness
