@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.1](https://github.com/custom-components/sensor.avanza_stock/compare/v2.1.0...v2.1.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* use async_get_device_by_identifier when removing a holding ([#250](https://github.com/custom-components/sensor.avanza_stock/issues/250)) ([11b5336](https://github.com/custom-components/sensor.avanza_stock/commit/11b53360ee92faaae5b83530d87332f0d5c75884))
+
 ## [2.1.0](https://github.com/custom-components/sensor.avanza_stock/compare/v2.0.1...v2.1.0) (2026-12-25)
 
 
